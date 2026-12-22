@@ -29,11 +29,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path.home()
@@ -774,7 +776,7 @@ def load_prompt():
     return module
 
 
-def plan(agents, overlay):
+def plan(agents, overlay, *, checking=False):
     """(changes, conflicts). A change is (agent, text, function); a conflict is (agent, text)."""
     data = manifest(overlay)
     changes, conflicts = [], []
@@ -792,6 +794,9 @@ def plan(agents, overlay):
                 changes.append((agent, *change))
 
     for agent, target, source in copy_targets(agents, data):
+        if checking and target.parent == SKILLS.get(agent) and not target.is_symlink():
+            for link in missing_references(target):
+                conflicts.append((agent, f"{target}: missing skill reference {link}"))
         attempt(
             agent,
             lambda t=target, s=source: copy_item_step(
@@ -886,8 +891,34 @@ def plan(agents, overlay):
     return changes, conflicts
 
 
+def missing_references(skill):
+    """Check local links and literal runtime paths from the installed skill, not the checkout."""
+    doc = skill / "SKILL.md"
+    if not skill.is_dir():
+        return  # The copy plan already reports missing folders.
+    if doc.is_symlink() or not doc.is_file():
+        yield "SKILL.md"
+        return
+    try:
+        body = doc.read_text()
+    except (OSError, UnicodeError) as error:
+        yield f"SKILL.md ({error})"
+        return
+    # Do not mistake sample Markdown for instructions.
+    body = re.sub(r"```.*?```", "", body, flags=re.S)
+    prose = re.sub(r"`[^`\n]*`", "", body)
+    for link in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", prose):
+        if re.match(r"[a-zA-Z][\w+.-]*:|/", link):
+            continue
+        if not (skill / unquote(link)).exists():
+            yield link
+    for path in re.findall(r"`((?:\.\./|~/\.local/lib/agent-config/repo/)[^\s`]+)`", body):
+        if not (skill / Path(path).expanduser()).exists():
+            yield path
+
+
 def check(agents, overlay, as_json):
-    changes, conflicts = plan(agents, overlay)
+    changes, conflicts = plan(agents, overlay, checking=True)
     problems = [(agent, f"to do: {text}") for agent, text, _ in changes] + conflicts
     if str(COMMANDS) not in os.environ.get("PATH", "").split(os.pathsep):
         problems.append(("commands", f"{COMMANDS} is not on PATH"))

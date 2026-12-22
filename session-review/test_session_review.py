@@ -103,6 +103,93 @@ class SessionReview(unittest.TestCase):
         self.assertIn(("continue as you recommend", 3), result["repeats"])
         self.assertEqual(result["messages"], 4)
 
+    def test_separates_results_mentions_commands_and_batched_reads(self):
+        path = "/home/me/.agents/skills/wrap-up/SKILL.md"
+
+        def call(name, ident):
+            entry = pi_read(path)
+            entry["message"]["content"][0].update(name=name, id=ident)
+            return entry
+
+        def result(ident, **fields):
+            return {"message": {"role": "toolResult", "toolCallId": ident, **fields}}
+
+        nested = [
+            {"name": "read", "arguments": {"path": path}, "status": "ok"},
+            {"name": "read", "arguments": {"path": path}, "status": "unfinished"},
+            {"name": "read", "status": "ok"},
+        ]
+        entries = [
+            call("read", "one"),
+            call("read", "two"),
+            result("two", isError=True),
+            result("one", isError=False),
+            call("edit", "three"),
+            call("grep", "four"),
+            call("codemode", "five"),
+            result("five", nestedCalls={"calls": nested, "complete": False}),
+            pi_user("/skill:wrap-up now"),
+            pi_user("mention /wrap-up here"),
+            pi_read(path),
+            pi_read(path + ".bak"),
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            files = [("pi", self.write(d, "pi.jsonl", entries))]
+            report = sr.review(files, ["wrap-up"], 3)
+        self.assertEqual(report["skills"], {"wrap-up": 5})
+        self.assertEqual(
+            report["skill_events"]["wrap-up"],
+            {
+                "reads": 2,
+                "failed": 1,
+                "unconfirmed": 2,
+                "mentions": 2,
+                "commands": 1,
+            },
+        )
+        self.assertEqual(report["incomplete_batches"], 1)
+        self.assertNotIn("Never loaded", sr.markdown(report, 14))
+
+    def test_claude_results_are_scoped_to_the_session(self):
+        skill = claude_skill("plugin:wrap-up")
+        skill["message"]["content"][0]["id"] = "one"
+        read = {
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "name": "Read",
+                        "id": "two",
+                        "input": {"file_path": "/x/skills/wrap-up/SKILL.md"},
+                    }
+                ],
+            }
+        }
+        results = {
+            "message": {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "one"},
+                    {"type": "tool_result", "tool_use_id": "two", "is_error": False},
+                ],
+            }
+        }
+        with tempfile.TemporaryDirectory() as d:
+            files = [
+                ("claude", self.write(d, "a.jsonl", [skill, read, results, skill])),
+                ("claude", self.write(d, "b.jsonl", [results])),
+            ]
+            report = sr.review(files, ["wrap-up"], 3)
+        self.assertEqual(
+            report["skill_events"]["wrap-up"],
+            {
+                "invocations": 1,
+                "reads": 1,
+                "unconfirmed": 1,
+            },
+        )
+
     def test_phrases_ignore_paths_code_and_pastes(self):
         text = "see /var/folders/ab/cd/x.png and `git push --force` <pasted_content id=1>big paste here</pasted_content>"
         self.assertEqual(sr.phrases(text), set())

@@ -186,9 +186,13 @@ messages, code comments, tool descriptions.
   instructions, procedures. There, keep sentences under 20 words, one instruction per sentence,
   no semicolons. Voice wins on anything a colleague reads.
 
-When you create or restructure a document, README, skill, agent instruction or tool description,
-load the skills that own the full rules: `knowledge-structure` (where a fact goes, links,
-citations), `controlled-english` (precision) and `human-writing` (voice).
+Start with one writing skill. Choose by the job, not the file type:
+- `knowledge-structure`: organize a document, place a fact or check evidence.
+- `controlled-english`: write instructions, procedures, tool descriptions or error messages.
+- `human-writing`: draft or revise prose for a reader.
+
+For a mixed task, read only the section you need from another guide.
+Keep sources, uncertainty, approvals and recovery steps intact.
 
 ## Improving these instructions
 

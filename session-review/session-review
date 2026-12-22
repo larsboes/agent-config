@@ -4,7 +4,8 @@
   session-review [--days N] [--min-sessions N] [--json]
 
 The report has three parts:
-- Skill use: how often each installed skill was loaded, and which were never loaded.
+- Skill use: successful reads and invocations, failed or unconfirmed requests, path mentions
+  and slash commands. A read does not prove the agent followed the skill.
 - Corrections: owner messages that correct the agent, grouped by their most frequent phrases.
 - Repeats: phrases the owner typed in several sessions. A repeat is a candidate for a prompt
   rule or a skill.
@@ -27,8 +28,8 @@ SOURCES = {
     "claude": HOME / ".claude/projects",
 }
 SKILL_ROOTS = (HOME / ".claude/skills", HOME / ".agents/skills")
-SKILL_PATH = re.compile(r"skills/([A-Za-z0-9_.-]+)/SKILL\.md")
-SKILL_COMMAND = re.compile(r"(?:^|\s)/(?:skill:)?([a-z][a-z0-9-]+)\b")
+SKILL_PATH = re.compile(r"\bskills/([A-Za-z0-9_.-]+)/SKILL\.md(?![\w./-])")
+SKILL_COMMAND = re.compile(r"^\s*/(?:skill:)?([a-z][a-z0-9-]+)(?=\s|$)")
 # Messages a harness or hook wrote on the owner's behalf, not the owner's own words.
 NOT_TYPED = re.compile(
     r"^\s*(?:<|\[Request interrupted|Caveat:|Persist check:|This session is being continued|"
@@ -67,28 +68,76 @@ def typed_texts(entry, agent):
     return [t for t in texts if t.strip() and not NOT_TYPED.match(t)]
 
 
-def skill_loads(entry, agent):
-    """Skill names this entry loaded: a SKILL.md path in a tool call, or Claude's Skill tool."""
-    names = []
-    message = entry.get("message") or {}
-    if message.get("role") != "assistant":
-        return names
-    for block in message.get("content") or []:
+def skill_call(tool, args):
+    if tool == "Skill":
+        name = str(args.get("skill", "")).split(":")[-1]
+        if name:
+            return name, "invocations"
+    if tool in ("read", "Read"):
+        path = str(args.get("path") or args.get("file_path") or "")
+        if path.endswith("/SKILL.md") and (match := SKILL_PATH.search(path)):
+            return match[1], "reads"
+    return None
+
+
+def skill_events(message, agent, pending, counts):
+    """Match calls to results within one file. Never infer execution from script text."""
+    role = message.get("role")
+    if agent == "pi" and role == "toolResult":
+        ident = message.get("toolCallId")
+        batch = message.get("nestedCalls") or {}
+        for call in batch.get("calls", []):
+            args = call.get("arguments") or {}
+            request = skill_call(call.get("name"), args)
+            if request:
+                name, kind = request
+                status = {"ok": kind, "error": "failed"}.get(
+                    call.get("status"), "unconfirmed"
+                )
+                counts[name][status] += 1
+            else:
+                record_mentions(args, counts)
+        finish_call(pending, ident, message.get("isError"), counts)
+        return int(batch.get("complete") is False)
+
+    content = message.get("content")
+    if not isinstance(content, list):
+        return 0
+    for block in content:
         if not isinstance(block, dict):
             continue
-        if (
-            agent == "claude"
-            and block.get("type") == "tool_use"
-            and block.get("name") == "Skill"
-        ):
-            names.append(
-                str((block.get("input") or {}).get("skill", "")).split(":")[-1]
+        if agent == "claude" and role == "user" and block.get("type") == "tool_result":
+            finish_call(
+                pending, block.get("tool_use_id"), block.get("is_error", False), counts
             )
+        if role != "assistant" or block.get("type") not in ("toolCall", "tool_use"):
             continue
-        args = block.get("arguments") if agent == "pi" else block.get("input")
-        if block.get("type") in ("toolCall", "tool_use") and args:
-            names += SKILL_PATH.findall(json.dumps(args))
-    return names
+        tool = block.get("name")
+        args = block.get("arguments" if agent == "pi" else "input") or {}
+        if not isinstance(args, dict):
+            continue
+        request = skill_call(tool, args)
+        if request:
+            name, _ = request
+            counts[name]["unconfirmed"] += 1
+            if block.get("id"):
+                pending[block["id"]] = request
+        elif tool != "codemode":
+            record_mentions(args, counts)
+    return 0
+
+
+def record_mentions(args, counts):
+    for name in set(SKILL_PATH.findall(json.dumps(args))):
+        counts[name]["mentions"] += 1
+
+
+def finish_call(pending, ident, error, counts):
+    request = pending.pop(ident, None)
+    if request and error is not None:
+        name, kind = request
+        counts[name]["unconfirmed"] -= 1
+        counts[name]["failed" if error else kind] += 1
 
 
 # Pasted blocks, code and paths are not the owner's phrasing.
@@ -130,11 +179,13 @@ def installed_skills():
 
 
 def review(files, installed, min_sessions):
-    loads = Counter()
+    counts = defaultdict(Counter)
+    incomplete_batches = 0
     corrections = []
     phrase_sessions = defaultdict(set)
     messages = sessions = 0
     for agent, path in files:
+        pending = {}
         sessions += 1
         session_id = f"{agent}:{path.stem}"
         with path.open(errors="replace") as f:
@@ -143,12 +194,13 @@ def review(files, installed, min_sessions):
                     entry = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                loads.update(skill_loads(entry, agent))
+                incomplete_batches += skill_events(
+                    entry.get("message") or {}, agent, pending, counts
+                )
                 for text in typed_texts(entry, agent):
                     messages += 1
-                    loads.update(
-                        n for n in SKILL_COMMAND.findall(text) if n in installed
-                    )
+                    if (cmd := SKILL_COMMAND.match(text)) and cmd[1] in installed:
+                        counts[cmd[1]]["commands"] += 1
                     if CORRECTION.match(text):
                         corrections.append(
                             {
@@ -163,11 +215,18 @@ def review(files, installed, min_sessions):
         key=lambda r: (-r[1], r[0]),
     )
     correction_phrases = Counter(g for c in corrections for g in phrases(c["text"]))
+    # Keep numeric request totals for existing JSON consumers, not as evidence of success.
+    requests = {
+        name: sum(events[k] for k in ("reads", "invocations", "failed", "unconfirmed"))
+        for name, events in counts.items()
+    }
     return {
         "sessions": sessions,
+        "skill_events": {name: dict(+events) for name, events in counts.items()},
+        "incomplete_batches": incomplete_batches,
         "messages": messages,
-        "skills": {name: loads.get(name, 0) for name in installed},
-        "other_skills": {n: c for n, c in loads.items() if n not in installed},
+        "skills": {name: requests.get(name, 0) for name in installed},
+        "other_skills": {n: c for n, c in requests.items() if c and n not in installed},
         "corrections": corrections,
         "correction_phrases": [
             p for p in correction_phrases.most_common(15) if p[1] > 1
@@ -181,18 +240,27 @@ def markdown(result, days):
     out.append(
         f"{result['sessions']} sessions, {result['messages']} typed owner messages."
     )
-    out += ["", "## Skill use", "", "| Skill | Loads |", "|---|---|"]
+    fields = ("reads", "invocations", "failed", "unconfirmed", "mentions", "commands")
     out += [
-        f"| {n} | {c} |"
-        for n, c in sorted(result["skills"].items(), key=lambda s: (-s[1], s[0]))
+        "",
+        "## Skill use",
+        "",
+        "Reads and invocations have successful results. Neither proves use or quality.",
+        f"Incomplete nested call records: {result['incomplete_batches']}.",
+        "",
+        "| Skill | " + " | ".join(field.title() for field in fields) + " |",
+        "|---|" + "---|" * len(fields),
     ]
-    unused = [n for n, c in result["skills"].items() if c == 0]
-    out += ["", f"Never loaded: {', '.join(unused) or 'none'}."]
+    for name in sorted(result["skills"], key=lambda n: (-result["skills"][n], n)):
+        events = result["skill_events"].get(name, {})
+        out.append(
+            f"| {name} | " + " | ".join(str(events.get(k, 0)) for k in fields) + " |"
+        )
     if result["other_skills"]:
         other = ", ".join(
             f"{n} ({c})" for n, c in sorted(result["other_skills"].items())
         )
-        out.append(f"Loaded from project or retired skill folders: {other}.")
+        out.append(f"Requests for other skills: {other}.")
     out += ["", f"## Corrections ({len(result['corrections'])})", ""]
     out += [f"- `{p}` in {c} corrections" for p, c in result["correction_phrases"]]
     out += [""] + [f"- {c['text']}" for c in result["corrections"][-25:]]

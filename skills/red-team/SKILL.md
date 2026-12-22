@@ -1,6 +1,6 @@
 ---
 name: red-team
-description: Stress-test a proposal, architecture, compliance argument, or sensitive email before committing or sending. Finds hidden assumptions, stakeholder pushback, failure modes, and missing fallbacks. Not for investigating why something already broke (use root-cause) or drafting/editing prose (use human-writing).
+description: Stress-test a proposal before acting. Find unsupported assumptions, stakeholder objections, failure modes and missing fallbacks. Not for diagnosing a failure, reviewing a diff, rewriting prose or polling several models.
 ---
 
 # Red-Team Review
@@ -21,9 +21,20 @@ Act as a smart, skeptical reviewer whose goal is to break the proposal *before* 
    - **Non-issues** (explicitly say what already looks solid so effort stays focused)
 4. **Propose 2–4 concrete fixes** (exact wording tweaks, missing checks, or scope cuts) that neutralize the blockers.
 
+## Example: a clean deployment check
+
+**Plausible but wrong:** “Copying skills will break every handoff. Revert to links.”
+
+**Supported:** “The old check compared bytes. A copied guide still pointed two folders up.
+The target existed in the checkout but not beside the deployed skill.
+That breaks the instructions, not necessarily the driver. Resolve references from a temporary install.”
+
 ## Hard rules
 
 - Be plain and specific; cite the exact line, claim, or missing owner.
 - Do not invent hypothetical doom; focus on realistic objections.
 - Keep it short — a 1-page red-team beats a 5-page essay.
-- For an isolated review, use `subagent` with `agent="red-team"` and a specific `task` if available. Otherwise review directly. Never delegate from a child.
+- Review directly by default. Do not start another model unless the user requests an independent challenge.
+- For that request, send one claim, the allowed files and the decision it affects to `subagent` with `agent="red-team"`.
+- Use the [single-claim contract](challenge.md). Verify the returned evidence yourself. Never delegate from a child.
+- If the tool is unavailable, state that the challenge is not independent. An interactive handoff still needs a visible pane.

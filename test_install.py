@@ -292,6 +292,30 @@ class Install(unittest.TestCase):
         self.overlay.rename(self.tmp / "away")
         self.refuse("is not a folder")
 
+    def test_checks_references_from_installed_skills_not_the_checkout(self):
+        skill = self.overlay_skill("portable")
+        self.write_overlay(skills=[skill], skip=SKIP)
+        guide = self.overlay / "guide.md"
+        guide.write_text("exists only above the source skill")
+        doc = self.overlay / skill / "SKILL.md"
+        doc.write_text("[Guide](../../guide.md) and `../../helper.ts`")
+        self.install()
+        check = self.run_tool("check")
+        self.assertEqual(check.returncode, 1)
+        for folder in (".claude", ".agents"):
+            self.assertIn(f"{folder}/skills/portable: missing skill reference ../../guide.md", check.stderr)
+        self.assertIn("missing skill reference ../../helper.ts", check.stderr)
+        guide.rename(doc.parent / "guide here.md")
+        doc.write_text("[Guide](guide%20here.md#usage) and `[example](missing.md)`")
+        self.install()
+        self.assertEqual(self.run_tool("check").returncode, 0)
+        self.assertTrue((self.deploy_repo() / "skills/red-team/challenge.md").is_file())
+        for folder in (".claude", ".agents"):
+            handoff = self.home / folder / "skills/pi-handoff"
+            self.assertTrue(os.access(handoff / "handoff", os.X_OK))
+            self.assertTrue((handoff / "review-rules.md").is_file())
+            self.assertTrue((handoff / "handoff-rules.md").is_file())
+
     def test_refuses_link_inside_deployed_skill(self):
         self.install()
         target = self.home / ".agents/skills/council/SKILL.md"

@@ -1,6 +1,9 @@
 ---
 name: controlled-english
-description: "Use when English text must be parsed without a human to resolve ambiguity — tool descriptions, error messages, inter-agent instructions, system prompts, status reports — and misreading has a real cost, or when text reads as dense, hedged, or easy to misparse. Triggers: disambiguate, STE100 rewrite, apply Simplified Technical English, plain-language rewrite, controlled-language rewrite, rewrite so an agent cannot misread this. Do not use for creative or marketing copy, or for prose where voice and nuance are the point — the result is deliberately flat and literal. Follows ideas from ASD-STE100 Simplified Technical English. Not affiliated with or endorsed by ASD."
+description: >-
+  Write or disambiguate procedures, tool descriptions, error messages, prompts and other
+  instructions where a wrong action has a cost. Use for Simplified Technical English or
+  STE100-style rewrites. Not for voice edits or document structure. Independent of ASD.
 version: 1.0.0
 ---
 

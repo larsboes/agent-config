@@ -1,19 +1,14 @@
 ---
 name: knowledge-structure
 description: >-
-  Structure, link and cite a note, README, ADR, plan or knowledge base so that a reader can find
-  each fact once, check it at its source and act on it. Use before you create or restructure a
-  document, a set of notes, a template or an agent instruction file, and when you deduplicate
-  rules. Use with controlled-english and human-writing for wording. Do not use for source code
-  layout.
+  Organize a README, note, ADR or knowledge base. Use for structure, navigation, evidence,
+  fact ownership and deduplication. Not for voice edits, executable wording or code layout.
 ---
 
 # Knowledge structure
 
 The goal is a body of documents where each fact has one owner, every other place links to that
-owner, and a reader can check each claim from the text. Wording rules are in
-`controlled-english` and `human-writing`. This skill owns where a fact goes, how documents link, and how a claim shows
-its evidence.
+owner, and a reader can check each claim from the text.
 
 ## 1. Find the owner before you write
 
@@ -111,4 +106,8 @@ Keep required approvals and attribution intact. Never rewrite a quotation or his
 - [ ] Each moved heading has working inbound links. Report any scope you could not check.
 - [ ] The summary and the first lines state the point.
 - [ ] Each checkable claim has a pointer or a marker.
-- [ ] `controlled-english` and `human-writing` ran on the prose.
+- [ ] The reader can identify the first action and recover if it fails.
+- [ ] The structure preserves required approvals, uncertainty and recovery steps.
+
+If a step is ambiguous, read only [Check the action](../controlled-english/SKILL.md#check-the-action-before-shortening-it).
+For documentation tone, read only [Project documentation](../human-writing/SKILL.md#project-documentation).

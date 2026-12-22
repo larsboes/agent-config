@@ -17,7 +17,8 @@ Two workflows share one driver (`handoff` next to this file) and state under `~/
 | **A. Delegate implementation** | `handoff start <name> <prompt.md> --repo <repo>` | Fresh git worktree + `handoff/<name>` branch | Self-contained tasks pi implements while you review |
 | **B. Read-only review** | `handoff review <name> <prompt.md> --repo <repo>` | None (points at current checkout; read-only by prompt rules, not OS sandbox) | You implement, then pi runs targeted + general reviews of your diff |
 
-The extension `../../pi/handoff-status.ts` writes pi's state to `status.json`: `busy`, `idle`,
+The driver loads `~/.local/lib/agent-config/repo/pi/handoff-status.ts` after deployment.
+It writes Pi's state to `status.json`: `busy`, `idle`,
 `aborted`, or `prompt` (a dialog waits for a person), plus pi's last reply in `last`.
 `handoff-rules.md` (for `start`) or `review-rules.md` (for `review`) is appended to pi's system
 prompt automatically. Do not repeat those rules in prompts.
@@ -47,8 +48,8 @@ Pi starts cold. Most failed review rounds came from the prompt, not from pi.
 
 ## 2. Start and wait
 
-In Pi with the [optional Rex handoff extension](../../pi/rex-handoff/README.md) loaded,
-use `/rex-handoff` or the `rex_handoff` tool for structured control. Use the CLI below
+For structured control, see `~/.local/lib/agent-config/repo/pi/rex-handoff/README.md`.
+With that optional extension loaded, use `/rex-handoff` or the `rex_handoff` tool. Use the CLI below
 when the extension is not loaded, including in Claude Code. If Rex only exports `REX_BLOCK`,
 the driver resolves its session from `rex whoami` and refuses to launch on a block mismatch.
 

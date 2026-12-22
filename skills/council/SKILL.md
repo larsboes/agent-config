@@ -1,6 +1,6 @@
 ---
 name: council
-description: Put one decision to a model from each lab (Claude, OpenAI, Google) through the owner's subscribed agent CLIs, with a blind first round and cross-examination, then deliver a checked verdict. Use when the owner says "council", "second opinions", "what do the other models think", or before an expensive or hard-to-reverse decision. Not for code review (use /review or /code-review) and not for questions a measurement or a source can settle.
+description: Put one decision to a model from each lab (Claude, OpenAI, Google) through the owner's subscribed agent CLIs, with a blind first round and cross-examination, then deliver a checked verdict. Use when the owner says "council", "second opinions", "what do the other models think", or before an expensive or hard-to-reverse decision. Not for a single critique, code review or questions a measurement or a source can settle.
 ---
 
 # Council
@@ -8,7 +8,7 @@ description: Put one decision to a model from each lab (Claude, OpenAI, Google) 
 The value is independent judgment from models trained by different labs. Every member gets the
 same brief and no persona; members differ only by lab. Method: LifeOS Council by Daniel
 Miessler ([MIT](LICENSE-LifeOS)), [source](https://github.com/danielmiessler/LifeOS/tree/main/LifeOS/install/skills/Council).
-The tool is the `council` command that the installer links into `~/.local/bin`; `--help` gives every flag.
+The tool is the `council` command that the installer puts in `~/.local/bin`. See `council --help` for flags.
 
 ## 1. Write the question
 

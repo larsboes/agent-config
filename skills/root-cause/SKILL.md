@@ -1,6 +1,6 @@
 ---
 name: root-cause
-description: Investigate an observed failure, regression, or recurring incident. Use when asked why something broke; not to critique a proposal or pick between designs.
+description: Diagnose an observed failure or regression. Test competing causes against evidence. Not for predicting risks, reviewing a diff or deciding whether a constraint is real.
 ---
 
 # Root Cause
@@ -13,6 +13,18 @@ description: Investigate an observed failure, regression, or recurring incident.
 4. **Run the cheapest discriminating check.** Pick a known-good comparison, minimal reproduction, or timeline check. State what outcome would disprove your leading explanation before running it.
 5. **Explain the mechanism.** State what condition allowed which trigger to produce the failure, separating root condition from immediate trigger. If evidence cannot distinguish causes, say so and name the next discriminating check.
 6. **Recommend the smallest fix.** Prevent recurrence and name how to verify it. Distinguish immediate mitigation from fixing the underlying condition.
+
+## Example: eleven failures on macOS
+
+**Plausible but wrong:** “All eleven failures need a Linux sandbox. Skip them on macOS.”
+
+**Supported:** “Running with the canonical temporary path cleared four failures, not eleven.
+Those four compared or matched different spellings of the same path.
+For the remaining seven, inspect the refusal before changing the confirmation rules.
+The external provider cannot run Bash without folder masking, even after confirmation.
+Test confirmation with an allowed provider. Keep a separate test that requires refusal without masking.”
+
+This distinguishes a path mismatch from a guard working as designed. Neither result justifies weakening the guard.
 
 ## Hard rules
 

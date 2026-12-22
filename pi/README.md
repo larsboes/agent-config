@@ -30,8 +30,17 @@ Sign in to that provider and to `openai` with the same account. Otherwise the fo
 
 ## Read-only reviewers
 
-Use `subagent` with `agent: "red-team"` and a specific `task`, or supply a `tasks` array.
-The bundled reviewer uses the [red-team skill](../skills/red-team/SKILL.md).
+Review directly unless the user requests an independent challenge. Each delegation makes another model call.
+For a [single counterexample](../skills/red-team/challenge.md), use `subagent` with `agent: "red-team"`.
+Give it one decision-changing assumption and the files it may inspect. For example:
+
+> Try to disprove “a successful install check proves each skill can resolve its links.”
+> Inspect only the installer and the source and installed handoff instructions.
+> If the claim fails, we need a deployment test.
+
+Verify any suggested check before reporting a finding. Do not use a hidden reviewer for a visible handoff.
+Use the `tasks` array for separate tasks with trusted user reviewers.
+
 For another reviewer, put a regular Markdown file in `~/.pi/agent/agents/`:
 
 ```markdown

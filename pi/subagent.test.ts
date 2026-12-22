@@ -42,6 +42,9 @@ describe("discoverAgents", () => {
 
 	test("child loads only guards and named read-only tools", () => {
 		const agent = discoverAgents(userAgents)[0];
+		expect(agent.name).toBe("red-team");
+		expect(agent.systemPrompt).toContain("one counterexample");
+		expect(agent.systemPrompt).not.toContain("Attack from 4 angles");
 		const args = childArgs(agent, "internal-a/model-a");
 		expect(args[args.indexOf("--tools") + 1]).toBe("read,grep,find,ls");
 		for (const flag of ["--no-approve", "--no-extensions", "--no-context-files", "--no-skills"]) {

@@ -1,12 +1,9 @@
 ---
 name: human-writing
 description: >-
-  Drafts and revises prose in a deliberate voice without changing facts, numbers, or citations.
-  Use when writing, editing, reviewing, or auditing prose for readers such as emails, posts,
-  essays, READMEs, or marketing copy, including requests to make text sound less like AI or
-  match a person's voice. For text an agent executes (skills, tool descriptions, error strings,
-  procedures), controlled-english leads and this skill only removes the AI tells. Do not use for
-  source code.
+  Draft or revise prose for readers. Use for voice, tone, readability and writing audits,
+  including emails, essays and README prose. Preserve facts, numbers and citations.
+  Not for information architecture, executable instructions or source code.
 ---
 
 # human-writing
@@ -24,9 +21,9 @@ Do not invent a narrator, a personal anecdote or a change of tone.
 For example, “The new checker seamlessly ensures complete coverage” hides the limit.
 “The checker resolves links among the files you supply” tells the reader how to interpret the result.
 
-Use [knowledge structure](../knowledge-structure/SKILL.md#5-show-how-sure-each-fact-is) for decision labels and evidence.
+For disputed claims, consult [knowledge structure](../knowledge-structure/SKILL.md#5-show-how-sure-each-fact-is) for decision labels and evidence.
 Apply those rules when maintaining current documentation. A faithful rewrite of a quote or historical record keeps its dates.
-Use [precise instructions](../controlled-english/SKILL.md#check-the-action-before-shortening-it) for executable steps.
+For ambiguous steps, consult [Check the action](../controlled-english/SKILL.md#check-the-action-before-shortening-it).
 
 ## Modes
 

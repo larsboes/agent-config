@@ -49,7 +49,9 @@ When you remove an entry from `install.json` or name it under `skip`, the next i
 shim, extension path or hook. The installer keeps a record of hashes and entries it put in place in
 `~/.local/state/agent-config/installed.json`. It never removes a file, folder or hook that is not in
 that record or that you edited, except legacy symlinks into this repository. It does not remove prompts.
-`./check` reports what the next install would update or remove.
+`./check` reports what the next install would update or remove. It also checks deployed
+`SKILL.md` files for missing relative Markdown targets and literal parent or deployed repo paths.
+It does not check heading anchors, execute examples or validate external URLs.
 
 Before its first change to an agent's JSON file, the installer saves a copy with the suffix
 `.before-agent-config`.
@@ -82,10 +84,20 @@ also add `permissions.deny` rules for the Read and Edit tools.
 | [`agent-sessions`](agent-sessions/agent-sessions) | Lists the agent sessions active in a repository and the uncommitted files each one edited |
 | [`council`](council/council) | Puts one decision to a model from each of Anthropic, OpenAI and Google, through the `claude`, `pi` and `agy` command lines. Your question goes to all three. |
 | [`contain`](contain/README.md) | Runs an agent in a macOS sandbox with a network allowlist |
-| [`session-review`](session-review/session-review) | Reads your session logs and reports unused skills, corrections and repeated phrases. The output quotes your messages, so do not commit it. |
+| [`session-review`](session-review/session-review) | Reports skill requests and results, corrections and repeated phrases from local logs. The output quotes your messages, so do not commit it. |
 | [`night-queue`](night-queue/README.md) | Queues heavy checks and runs them when the Mac is idle. Opt-in. |
 
+Run `session-review --days 14 --json` to inspect skill activity. `skills` and `other_skills`
+count read and invocation requests, including failures and unconfirmed attempts. Use `skill_events`
+for successful reads, successful Claude skill invocations, failures, unconfirmed requests,
+tool argument mentions and typed commands. Pi batches use recorded nested calls, not script text.
+`incomplete_batches` counts truncated records. Older logs can omit calls. A read does not prove
+that a skill guided the answer. Do not compare these totals with the old path-match counts.
+
 ### Skills
+
+Use the [routing and writing cases](skills/evaluation.md) when changing a skill description or the prompt.
+The cases test judgment manually. The automated checks cover file layout and references.
 
 | Skill | Use |
 |---|---|

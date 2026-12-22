@@ -1,6 +1,6 @@
 ---
 name: first-principles
-description: Break a problem down to what it is made of, sort every constraint into hard (physics, math, verified fact), soft (a choice someone can change) or assumption (untested), then rebuild the solution from the hard constraints only. Use when the owner says "first principles", "is that a real constraint", "rebuild from scratch", "why do we do it this way", or when a cost, a design or a "we can't" is accepted without evidence. Analysis, not implementation.
+description: Break a problem down to what it is made of, sort every constraint into hard (physics, math, verified fact), soft (a choice someone can change) or assumption (untested), then rebuild the solution from the hard constraints only. Use when the owner says "first principles", "is that a real constraint", "rebuild from scratch", "why do we do it this way", or when a cost, a design or a "we can't" is accepted without evidence. Use for questioning a constraint, not for diagnosing a failure, reviewing a diff or implementing a fix.
 ---
 
 # First principles

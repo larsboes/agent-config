@@ -54,12 +54,12 @@ function parseToolList(value: unknown): string[] | undefined {
 }
 
 export function discoverAgents(userDir = join(process.env.PI_CODING_AGENT_DIR ?? join(HOME, ".pi", "agent"), "agents")): AgentDef[] {
-	const filePath = join(import.meta.dirname, "../skills/red-team/SKILL.md");
+	const filePath = join(import.meta.dirname, "../skills/red-team/challenge.md");
 	const agents: AgentDef[] = [{
 		name: "red-team", source: "built-in", filePath,
-		description: "Review a proposal for assumptions and risks",
+		description: "Challenge one claim against named evidence on explicit request",
 		tools: [...SAFE_TOOLS],
-		systemPrompt: parseSimpleFrontmatter(readFileSync(filePath, "utf8")).body.trim(),
+		systemPrompt: readFileSync(filePath, "utf8").trim(),
 	}];
 	if (!existsSync(userDir) || !lstatSync(userDir).isDirectory()) return agents;
 	for (const entry of readdirSync(userDir, { withFileTypes: true })) {
@@ -257,7 +257,7 @@ export default function (pi: ExtensionAPI) {
 		name: "subagent",
 		label: "Subagent",
 		description:
-			"Delegate one review or a batch to read-only Pi agents. Use red-team or a trusted user definition. Keep the parent provider.",
+			"Use red-team only for a requested independent challenge to one claim. Name the allowed evidence. Trusted user reviewers also support batches. All use read-only tools and the parent provider.",
 		parameters: SUBAGENT_PARAMETERS,
 		async execute(_toolCallId, rawParams, signal, _onUpdate, ctx) {
 			const params = (rawParams ?? {}) as SubagentParams;
