@@ -259,8 +259,10 @@ class Install(unittest.TestCase):
         self.assertFalse((deployed / "prompt").exists())
         self.assertFalse((deployed / "install.json").exists())
         (self.overlay / "guard.json").write_text("{}")
+        (self.overlay / "watch-video.json").write_text("{}")
         self.assertEqual(self.run_tool("check").returncode, 1)
         self.install()
+        self.assertEqual((deployed / "watch-video.json").read_text(), "{}")
         self.assertEqual((deployed / "guard.json").read_text(), "{}")
         skill = self.home / ".claude/skills/my-skill"
         self.assertTrue(skill.is_dir() and not skill.is_symlink())

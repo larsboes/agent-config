@@ -83,6 +83,7 @@ also add `permissions.deny` rules for the Read and Edit tools.
 | [`lint-edit`](lint-edit/lint-edit) | Lints one file right after an agent edits it. Wired for Claude Code and Pi. A linter that is not installed is skipped. |
 | [`agent-sessions`](agent-sessions/agent-sessions) | Lists the agent sessions active in a repository and the uncommitted files each one edited |
 | [`council`](council/council) | Puts one decision to a model from each of Anthropic, OpenAI and Google, through the `claude`, `pi` and `agy` command lines. Your question goes to all three. |
+| [`watch-video`](watch-video/watch-video) | Answers a question about a video from its picture and sound, through `agy`. `--private` makes frames and a transcript on the Mac instead. |
 | [`contain`](contain/README.md) | Runs an agent in a macOS sandbox with a network allowlist |
 | [`session-review`](session-review/session-review) | Reports skill requests and results, corrections and repeated phrases from local logs. The output quotes your messages, so do not commit it. |
 | [`night-queue`](night-queue/README.md) | Queues heavy checks and runs them when the Mac is idle. Opt-in. |
@@ -112,6 +113,7 @@ The cases test judgment manually. The automated checks cover file layout and ref
 | [`human-writing`](skills/human-writing/SKILL.md) | Draft and revise prose for people |
 | [`knowledge-structure`](skills/knowledge-structure/SKILL.md) | Decide where a fact goes, and how to link and cite it |
 | [`ui-ux-design`](skills/ui-ux-design/SKILL.md) | Review one screen or interaction |
+| [`watch-video`](skills/watch-video/SKILL.md) | Watch a video link or file, and keep private videos offline |
 | [`wrap-up`](skills/wrap-up/SKILL.md) | Finish a task in a fixed order: check, install, docs, commit, report |
 
 ### Prompt
@@ -144,6 +146,7 @@ Every file is optional:
 | `install.json` | Adds `commands`, `extensions` and `skills`, with paths relative to the overlay. `skip` names entries to leave out: a file or folder name, a hook name, or `claude-prompt`, `pi-prompt`, `agy-prompt`. |
 | `guard.json` | `vault` names a folder of private notes. `protected` lists paths inside it that no agent may touch. Inside the vault, recursive deletion is blocked. If the file is invalid, the guards block every call that they check. |
 | `folder-gate.json`, `folder-models.json` | [Pi folder rules](pi/README.md) |
+| `watch-video.json` | Names another downloader for a host. `watch-video --help` shows the format. |
 | `night-queue/allowlists/<repo>.txt`, `night-queue/config.json` | The commands that the night queue may run, and its schedule |
 
 After a change to the overlay, run `./install` again.

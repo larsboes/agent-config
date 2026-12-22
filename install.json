@@ -4,7 +4,8 @@
     "agent-sessions/agent-sessions",
     "session-review/session-review",
     "night-queue/night-queue",
-    "contain/contain"
+    "contain/contain",
+    "watch-video/watch-video"
   ],
   "extensions": [
     "pi/persist-check.ts",
@@ -31,6 +32,7 @@
     "skills/red-team",
     "skills/root-cause",
     "skills/ui-ux-design",
+    "skills/watch-video",
     "skills/wrap-up"
   ],
   "prompts": ["claude", "pi", "agy"],

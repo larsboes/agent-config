@@ -135,7 +135,13 @@ def source_tree(source, target, data):
         return repo_tree(ROOT / "pi/pi-web-access" in data["extensions"])
     if target == DEFAULT_OVERLAY:
         files = {}
-        for name in ("guard.json", "folder-gate.json", "folder-models.json", "night-queue"):
+        for name in (
+            "guard.json",
+            "folder-gate.json",
+            "folder-models.json",
+            "watch-video.json",
+            "night-queue",
+        ):
             path = source / name
             if path.is_symlink():
                 raise Conflict(f"unexpected symlink: {path}")
