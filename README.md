@@ -133,7 +133,27 @@ npm ci --prefix pi/pi-web-access --ignore-scripts --no-audit --no-fund
 
 ## Projects I use and like
 
-To be added.
+This setup depends on these projects, includes parts of them or takes ideas from them.
+
+| Project | Relation | What it does here |
+|---|---|---|
+| [Pi](https://github.com/earendil-works/pi) | Dependency | The coding agent that the extensions run in |
+| [pi-web-access](https://github.com/nicobailon/pi-web-access) | Source | Web search and page extraction for Pi, included with local changes |
+| [agent-stuff](https://github.com/mitsuhiko/agent-stuff) | Inspiration | Its review extension gave the idea for `/review` |
+| [LifeOS](https://github.com/danielmiessler/LifeOS) | Adapted from | The `council` and `first-principles` skills follow its methods |
+| [agent-browser](https://github.com/vercel-labs/agent-browser) | Dependency, source | Browser command line behind the skill of the same name |
+| [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance) | Source | Pinned guides on current HTML, CSS and client JavaScript |
+| [pi-vs-claude-code](https://github.com/disler/pi-vs-claude-code) | Inspiration | Its damage-control extension is prior art for the guard on destructive commands |
+| [claude-code-hooks-mastery](https://github.com/disler/claude-code-hooks-mastery) | Inspiration | Shows checks that run right after each edit, as `lint-edit` does |
+| [Interceptor](https://github.com/Hacker-Valley-Media/Interceptor) | Optional dependency | Controls a signed-in browser and native Mac apps |
+| [Rex](https://www.superlogical.com/rex) | Optional dependency | Terminal in which `pi-handoff` opens visible worker panes |
+| [Agent Skills](https://github.com/agentskills/agentskills) | Format | Specification of the skill folder format |
+| [Ruff](https://github.com/astral-sh/ruff) | Optional dependency | Python linter that `lint-edit` runs |
+| [ShellCheck](https://github.com/koalaman/shellcheck) | Optional dependency | Shell script linter that `lint-edit` runs |
+| [actionlint](https://github.com/rhysd/actionlint) | Optional dependency | GitHub Actions linter that `lint-edit` runs |
+| [typos](https://github.com/crate-ci/typos) | Optional dependency | Spell checker that `lint-edit` runs |
+| [Pi: The Minimal Agent Within OpenClaw](https://lucumr.pocoo.org/2026/1/31/pi/) | Inspiration | Describes skills that are built by hand and removed when unused |
+| [What I learned building a coding agent](https://mariozechner.at/posts/2025-11-30-pi-coding-agent/) | Inspiration | Argues for command-line tools with a README over always-loaded tools |
 
 ## Licences
 
