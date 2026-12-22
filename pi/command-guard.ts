@@ -118,7 +118,7 @@ function loadEnvFile(envPath: string, cwd: string): Record<string, string> {
 // ---- extension ---------------------------------------------------------
 
 export default function (pi: ExtensionAPI) {
-  registerGuard(pi, { project: false });
+  registerGuard(pi, { project: process.env.PI_SUBAGENT_DEPTH === "1" });
 }
 
 /** `project` is for a shared or restricted account: the guards without the env tools and the vault command. */

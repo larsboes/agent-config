@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { execSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -108,6 +108,9 @@ describe("file tools", () => {
 describe("bash", () => {
 	const run = (command: string) => execSync(command, { shell: "/bin/bash" }).toString().trim();
 	const hasBwrap = ["/usr/bin/bwrap", "/bin/bwrap"].some((p) => existsSync(p));
+	test("without bwrap even a harmless command must fail closed for an external provider", async () => {
+		if (!hasBwrap) expect((await h.tool("bash", { command: "git status" })).blocked).toBe(true);
+	});
 	test("non-allowed provider: restricted folders are empty", async () => {
 		if (!hasBwrap) return;
 		const r = await h.tool("bash", { command: `ls -A ${dev}/confidential | wc -l; ls -A ${dev}/secret-repo | wc -l; ls -A ${dev}/project/src | wc -l` });
@@ -132,6 +135,8 @@ describe("bash", () => {
 });
 
 describe("confirm commands", () => {
+	// Test confirmation separately from the external-provider masking requirement.
+	beforeEach(() => { h.use("internal-a"); });
 	const cases: [string, boolean][] = [
 		["git commit -m x", true], ["git -C repo push origin main", true], ["cd x && git push", true],
 		["git add . && git commit -am y", true], ["git status", false], ["git log --oneline", false], ["echo commit", false],
@@ -223,7 +228,7 @@ describe("session lock", () => {
 	test("lock records why, and the refusal says it", async () => {
 		h.use("internal-a");
 		await h.tool("read", { path: join(dev, "confidential/a.txt") });
-		expect(h.entries.at(-1)?.data.reason).toBe(`read ${join(dev, "confidential/a.txt")}`);
+		expect(h.entries.at(-1)?.data.reason).toBe(`read ${realpathSync(join(dev, "confidential/a.txt"))}`);
 		h.use("external-a");
 		await h.emit("input", { text: "hi" });
 		expect(h.notes.at(-1)).toContain("(read ");
@@ -234,6 +239,11 @@ describe("session lock", () => {
 		h.use("external-a");
 		expect((await h.emit("input", { text: "hi" }))?.action).toBe("handled");
 		expect(h.notes.at(-1)).toContain("reason not recorded");
+	});
+	test("delegation locks the parent before a child can return sensitive results", async () => {
+		h.use("internal-a");
+		await h.tool("subagent", { agent: "red-team", task: "review" });
+		expect(lockEntries()).toBe(1);
 	});
 	test("lock survives a session resume", async () => {
 		h.use("internal-a");

@@ -1,26 +1,19 @@
-/**
- * subagent — Minimal, folder-gate-aware subagent extension for Pi.
- *
- * Loads agent definitions from ~/.pi/agent/agents/*.md (and nearest .pi/agents/*.md).
- * Runs one task or a small parallel batch in isolated `pi --mode json -p --no-session` children.
- * Enforces folder-gate: if the parent session is locked or cwd is restricted, child agents
- * may only use allowedProviders (non-allowed frontmatter models are overridden or refused).
- */
+/** Run trusted read-only Pi reviewers with the parent's provider and explicit guards. */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { resolveFolderGateConfigPath } from "./folder-gate.ts";
+import { canonical, loadConfig } from "./folder-gate.ts";
 
 export interface AgentDef {
 	name: string;
 	description: string;
-	tools?: string[];
+	tools: string[];
 	model?: string;
 	thinking?: string;
 	systemPrompt: string;
-	source: "user" | "project";
+	source: "user" | "built-in";
 	filePath: string;
 }
 
@@ -34,15 +27,7 @@ const MAX_CONCURRENCY = 4;
 const MAX_OUTPUT_CHARS = 32_000;
 const expand = (p: string) => resolve(p.replace(/^~(?=\/|$)/, HOME));
 const inside = (p: string, root: string) => p === root || p.startsWith(root + sep);
-const canonical = (p: string) => {
-	let head = p;
-	const tail: string[] = [];
-	while (!existsSync(head) && dirname(head) !== head) {
-		tail.unshift(head.slice(dirname(head).length + 1));
-		head = dirname(head);
-	}
-	try { return join(realpathSync(head), ...tail); } catch { return p; }
-};
+const SAFE_TOOLS = new Set(["read", "grep", "find", "ls"]);
 
 function parseSimpleFrontmatter(raw: string): { frontmatter: Record<string, string | string[]>; body: string } {
 	const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
@@ -68,76 +53,44 @@ function parseToolList(value: unknown): string[] | undefined {
 	return tools.length > 0 ? tools : undefined;
 }
 
-function loadAgentsFromDir(dir: string, source: "user" | "project"): AgentDef[] {
-	if (!existsSync(dir)) return [];
-	const agents: AgentDef[] = [];
-	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (!entry.name.endsWith(".md") || (!entry.isFile() && !entry.isSymbolicLink())) continue;
-		const filePath = join(dir, entry.name);
-		try {
-			const { frontmatter, body } = parseSimpleFrontmatter(readFileSync(filePath, "utf8"));
-			if (typeof frontmatter.name !== "string" || typeof frontmatter.description !== "string") continue;
-			agents.push({
-				name: frontmatter.name.trim(),
-				description: frontmatter.description.trim(),
-				tools: parseToolList(frontmatter.tools),
-				model: typeof frontmatter.model === "string" ? frontmatter.model.trim() : undefined,
-				thinking: typeof frontmatter.thinking === "string" ? frontmatter.thinking.trim() : undefined,
-				systemPrompt: body.trim(),
-				source,
-				filePath,
-			});
-		} catch {
-			// Skip malformed agent file without breaking other agents.
-		}
+export function discoverAgents(userDir = join(process.env.PI_CODING_AGENT_DIR ?? join(HOME, ".pi", "agent"), "agents")): AgentDef[] {
+	const filePath = join(import.meta.dirname, "../skills/red-team/SKILL.md");
+	const agents: AgentDef[] = [{
+		name: "red-team", source: "built-in", filePath,
+		description: "Review a proposal for assumptions and risks",
+		tools: [...SAFE_TOOLS],
+		systemPrompt: parseSimpleFrontmatter(readFileSync(filePath, "utf8")).body.trim(),
+	}];
+	if (!existsSync(userDir) || !lstatSync(userDir).isDirectory()) return agents;
+	for (const entry of readdirSync(userDir, { withFileTypes: true })) {
+		if (!entry.name.endsWith(".md") || !entry.isFile()) continue;
+		const filePath = join(userDir, entry.name);
+		const { frontmatter: f, body } = parseSimpleFrontmatter(readFileSync(filePath, "utf8"));
+		if (typeof f.name !== "string" || !f.name.trim() || typeof f.description !== "string") continue;
+		const name = f.name.trim();
+		if (agents.some((a) => a.name.toLowerCase() === name.toLowerCase())) continue;
+		const tools = parseToolList(f.tools);
+		if (!tools?.length || !tools.every((t) => SAFE_TOOLS.has(t))) continue;
+		agents.push({
+			name, description: f.description.trim(), tools, source: "user", filePath,
+			model: typeof f.model === "string" ? f.model.trim() : undefined,
+			thinking: typeof f.thinking === "string" ? f.thinking.trim() : undefined,
+			systemPrompt: body.trim(),
+		});
 	}
 	return agents;
 }
 
-function findProjectAgentsDir(cwd: string): string | null {
-	let cur = resolve(cwd);
-	while (true) {
-		const candidate = join(cur, ".pi", "agents");
-		try {
-			if (statSync(candidate).isDirectory()) return candidate;
-		} catch {}
-		const parent = dirname(cur);
-		if (parent === cur) return null;
-		cur = parent;
-	}
-}
-
-export function discoverAgents(cwd: string, userDir = join(process.env.PI_CODING_AGENT_DIR ?? join(HOME, ".pi", "agent"), "agents")): AgentDef[] {
-	const map = new Map<string, AgentDef>();
-	for (const a of loadAgentsFromDir(userDir, "user")) map.set(a.name.toLowerCase(), a);
-	const projectDir = findProjectAgentsDir(cwd);
-	if (projectDir) {
-		for (const a of loadAgentsFromDir(projectDir, "project")) map.set(a.name.toLowerCase(), a);
-	}
-	return [...map.values()];
-}
-
 export function loadGatePolicy(): GatePolicy {
-	const file = resolveFolderGateConfigPath();
-	if (!file || !existsSync(file)) return { allowedProviders: [], restrictedPaths: [] };
-	try {
-		const raw = JSON.parse(readFileSync(file, "utf8")) as Partial<GatePolicy>;
-		return {
-			allowedProviders: (raw.allowedProviders ?? []).map((p) => p.toLowerCase()),
-			restrictedPaths: (raw.restrictedPaths ?? []).map(expand).filter((p) => existsSync(p)).map(canonical),
-		};
-	} catch {
-		return { allowedProviders: [], restrictedPaths: [] };
-	}
+	const { config } = loadConfig();
+	return {
+		allowedProviders: config.allowedProviders.map((p) => p.toLowerCase()),
+		restrictedPaths: config.restrictedPaths.map(expand).map(canonical),
+	};
 }
 
 export function hasSessionLock(ctx: ExtensionContext): boolean {
-	try {
-		const entries = (ctx.sessionManager as unknown as { getEntries?: () => Array<{ type?: string; customType?: string }> })?.getEntries?.() ?? [];
-		return entries.some((e) => e?.type === "custom" && e?.customType === "folder-gate-lock");
-	} catch {
-		return false;
-	}
+	return ctx.sessionManager.getEntries().some((e) => e.type === "custom" && e.customType === "folder-gate-lock");
 }
 
 export function resolveChildModel(opts: {
@@ -150,34 +103,16 @@ export function resolveChildModel(opts: {
 }): { model?: string; overridden?: string; error?: string } {
 	const allowed = new Set(opts.policy.allowedProviders.map((p) => p.toLowerCase()));
 	const cwdCanonical = canonical(opts.targetCwd);
-	const cwdRestricted = opts.policy.restrictedPaths.some((root) => inside(cwdCanonical, root));
+	const cwdRestricted = opts.policy.restrictedPaths.some((root) => inside(cwdCanonical, canonical(root)));
 	const restricted = opts.sessionLocked || cwdRestricted;
 	const parentFull = opts.parentProvider && opts.parentModelId ? `${opts.parentProvider}/${opts.parentModelId}` : undefined;
 
-	if (!restricted) {
-		return { model: opts.agentModel || parentFull };
+	if (!parentFull || !opts.parentProvider || (restricted && !allowed.has(opts.parentProvider.toLowerCase()))) {
+		return { error: "Blocked subagent: the parent provider is missing or not allowed for this session or folder." };
 	}
-
-	const parentAllowed = Boolean(opts.parentProvider && allowed.has(opts.parentProvider.toLowerCase()));
-	if (opts.agentModel) {
-		const slash = opts.agentModel.indexOf("/");
-		const agentProv = slash > 0 ? opts.agentModel.slice(0, slash).toLowerCase() : "";
-		if (agentProv && allowed.has(agentProv)) {
-			return { model: opts.agentModel };
-		}
-		if (parentAllowed && parentFull) {
-			return {
-				model: parentFull,
-				overridden: `Overrode agent model "${opts.agentModel}" -> "${parentFull}" (restricted/locked session).`,
-			};
-		}
-	}
-	if (parentAllowed && parentFull) {
-		return { model: parentFull };
-	}
-	return {
-		error: `Blocked subagent: restricted/locked session requires an allowed provider (${opts.policy.allowedProviders.join(" or ")}), but current provider is "${opts.parentProvider ?? "none"}".`,
-	};
+	if (!opts.agentModel) return { model: parentFull };
+	if (opts.agentModel.startsWith(opts.parentProvider + "/")) return { model: opts.agentModel };
+	return { model: parentFull, overridden: `Overrode agent model "${opts.agentModel}" to keep the parent provider.` };
 }
 
 function getPiInvocation(args: string[]): { command: string; args: string[] } {
@@ -192,13 +127,25 @@ function getPiInvocation(args: string[]): { command: string; args: string[] } {
 	return { command: "pi", args };
 }
 
-function runChild(agent: AgentDef, task: string, cwd: string, model: string | undefined, depth: number, signal?: AbortSignal): Promise<{ ok: boolean; output: string }> {
+export function childArgs(agent: AgentDef, model: string): string[] {
+	if (!agent.tools.length || agent.tools.some((name) => !SAFE_TOOLS.has(name))) {
+		throw new Error("Subagents require explicit read-only tools.");
+	}
+	const args = [
+		"--mode", "json", "-p", "--no-session", "--no-approve", "--no-context-files",
+		"--no-skills", "--no-prompt-templates", "--no-extensions",
+		"-e", join(import.meta.dirname, "command-guard.ts"), "-e", join(import.meta.dirname, "folder-gate.ts"),
+		"--provider", model.split("/", 1)[0], "--model", model, "--tools", agent.tools.join(","),
+	];
+	if (agent.thinking) args.push("--thinking", agent.thinking);
+	return args;
+}
+
+function runChild(agent: AgentDef, task: string, cwd: string, model: string, depth: number, signal?: AbortSignal): Promise<{ ok: boolean; output: string }> {
 	return new Promise((resolveRun) => {
+		signal?.throwIfAborted();
+		const args = childArgs(agent, model);
 		const tmpDir = mkdtempSync(join(tmpdir(), "pi-subagent-"));
-		const args = ["--mode", "json", "-p", "--no-session"];
-		if (model) args.push("--model", model);
-		if (agent.tools?.length) args.push("--tools", agent.tools.join(","));
-		if (agent.thinking) args.push("--thinking", agent.thinking);
 		if (agent.systemPrompt) {
 			const promptFile = join(tmpDir, "system.md");
 			writeFileSync(promptFile, agent.systemPrompt, { mode: 0o600 });
@@ -286,7 +233,7 @@ const SUBAGENT_PARAMETERS = {
 			items: {
 				type: "object",
 				properties: {
-					agent: { type: "string", description: "Agent name from ~/.pi/agent/agents/ or .pi/agents/" },
+					agent: { type: "string", description: "Trusted reviewer listed by /agents" },
 					task: { type: "string", description: "Task prompt for the subagent" },
 					cwd: { type: "string", description: "Optional working directory (relative or absolute)" },
 				},
@@ -300,12 +247,8 @@ export default function (pi: ExtensionAPI) {
 	pi.registerCommand("agents", {
 		description: "List available subagents",
 		handler: async (_args, ctx) => {
-			const agents = discoverAgents(ctx.cwd);
-			if (!agents.length) {
-				ctx.ui.notify("No subagents found in ~/.pi/agent/agents/ or .pi/agents/.", "info");
-				return;
-			}
-			const lines = agents.map((a) => `• ${a.name} (${a.source}) — ${a.description}${a.tools ? ` [${a.tools.join(", ")}]` : ""}`);
+			const agents = discoverAgents();
+			const lines = agents.map((a) => `• ${a.name} (${a.source}) — ${a.description} [${a.tools.join(", ")}]`);
 			ctx.ui.notify(lines.join("\n"), "info");
 		},
 	});
@@ -314,12 +257,12 @@ export default function (pi: ExtensionAPI) {
 		name: "subagent",
 		label: "Subagent",
 		description:
-			"Delegate one task (agent + task) or parallel tasks (tasks[]) to isolated read-only/focused Pi subagents defined in ~/.pi/agent/agents/*.md. Inherits folder-gate provider locks.",
+			"Delegate one review or a batch to read-only Pi agents. Use red-team or a trusted user definition. Keep the parent provider.",
 		parameters: SUBAGENT_PARAMETERS,
 		async execute(_toolCallId, rawParams, signal, _onUpdate, ctx) {
 			const params = (rawParams ?? {}) as SubagentParams;
 			const depth = Number(process.env.PI_SUBAGENT_DEPTH ?? "0");
-			if (depth >= 1) {
+			if (depth !== 0) {
 				return {
 					content: [{ type: "text", text: "Blocked: nested subagents are disabled (max depth 1)." }],
 					details: {},
@@ -341,12 +284,12 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
+			const agents = discoverAgents();
 			const policy = loadGatePolicy();
 			const sessionLocked = hasSessionLock(ctx);
 
 			const runs = await runPool(items, MAX_CONCURRENCY, async (item) => {
 				const targetCwd = item.cwd ? resolve(ctx.cwd, item.cwd) : ctx.cwd;
-				const agents = discoverAgents(targetCwd);
 				const def = agents.find((a) => a.name.toLowerCase() === item.agent.toLowerCase());
 				if (!def) {
 					const names = agents.map((a) => a.name).join(", ") || "none";
@@ -361,8 +304,8 @@ export default function (pi: ExtensionAPI) {
 					targetCwd,
 					policy,
 				});
-				if (resolved.error) {
-					return { agent: def.name, ok: false, output: resolved.error };
+				if (!resolved.model) {
+					return { agent: def.name, ok: false, output: resolved.error ?? "Missing model" };
 				}
 
 				const res = await runChild(def, item.task, targetCwd, resolved.model, depth, signal);

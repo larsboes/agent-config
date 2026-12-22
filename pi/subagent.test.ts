@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { discoverAgents, resolveChildModel, type GatePolicy } from "./subagent.ts";
+import { childArgs, discoverAgents, resolveChildModel, type GatePolicy } from "./subagent.ts";
 
 const root = mkdtempSync(join(tmpdir(), "subagent-test-"));
 const userAgents = join(root, "user-agents");
@@ -24,21 +24,36 @@ const policy: GatePolicy = {
 };
 
 describe("discoverAgents", () => {
-	test("loads user agents and lets project agents override by name", () => {
-		const agents = discoverAgents(project, userAgents);
-		expect(agents.map((a) => a.name).sort()).toEqual(["reviewer", "scout"]);
+	test("only trusts regular user files with explicit read-only tools", () => {
+		for (const [name, tools] of [["missing", ""], ["unsafe", "read, bash"], ["edit", "write"], ["add", "+read"]]) {
+			writeFileSync(join(userAgents, name + ".md"), `---\nname: ${name}\ndescription: test\ntools: ${tools}\n---\n`);
+		}
+		symlinkSync(join(projectAgents, "scout.md"), join(userAgents, "linked.md"));
+		const agents = discoverAgents(userAgents);
+		expect(agents.map((a) => a.name).sort()).toEqual(["red-team", "reviewer", "scout"]);
 		const scout = agents.find((a) => a.name === "scout")!;
-		expect(scout.source).toBe("project");
-		expect(scout.description).toBe("Project scout");
-		expect(scout.tools).toEqual(["read"]);
+		expect(scout.source).toBe("user");
+		expect(scout.description).toBe("User scout");
+		expect(scout.tools).toEqual(["read", "grep"]);
 		const reviewer = agents.find((a) => a.name === "reviewer")!;
 		expect(reviewer.tools).toEqual(["read", "find"]);
 		expect(reviewer.model).toBe("external/model-b");
 	});
+
+	test("child loads only guards and named read-only tools", () => {
+		const agent = discoverAgents(userAgents)[0];
+		const args = childArgs(agent, "internal-a/model-a");
+		expect(args[args.indexOf("--tools") + 1]).toBe("read,grep,find,ls");
+		for (const flag of ["--no-approve", "--no-extensions", "--no-context-files", "--no-skills"]) {
+			expect(args).toContain(flag);
+		}
+		expect(args.filter((arg) => arg.endsWith(".ts")).map((s) => s.split("/").pop())).toEqual(["command-guard.ts", "folder-gate.ts"]);
+		expect(() => childArgs({ ...agent, tools: ["bash"] }, "internal-a/model-a")).toThrow();
+	});
 });
 
 describe("resolveChildModel (folder-gate compliance)", () => {
-	test("unrestricted session uses agent frontmatter model", () => {
+	test("unrestricted session keeps the parent provider", () => {
 		const res = resolveChildModel({
 			agentModel: "external/model-b",
 			parentProvider: "internal-a",
@@ -47,7 +62,7 @@ describe("resolveChildModel (folder-gate compliance)", () => {
 			targetCwd: open,
 			policy,
 		});
-		expect(res.model).toBe("external/model-b");
+		expect(res.model).toBe("internal-a/model-a");
 		expect(res.error).toBeUndefined();
 	});
 
@@ -77,16 +92,16 @@ describe("resolveChildModel (folder-gate compliance)", () => {
 		expect(res.error).toContain("Blocked subagent");
 	});
 
-	test("restricted cwd permits agent frontmatter model if its provider is allowed", () => {
+	test("restricted cwd permits another model on the same allowed provider", () => {
 		const res = resolveChildModel({
-			agentModel: "internal-b/model-a",
+			agentModel: "internal-a/model-b",
 			parentProvider: "internal-a",
 			parentModelId: "model-a",
 			sessionLocked: true,
 			targetCwd: restricted,
 			policy,
 		});
-		expect(res.model).toBe("internal-b/model-a");
+		expect(res.model).toBe("internal-a/model-b");
 		expect(res.overridden).toBeUndefined();
 		expect(res.error).toBeUndefined();
 	});

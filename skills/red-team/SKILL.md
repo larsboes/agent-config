@@ -1,6 +1,6 @@
 ---
 name: red-team
-description: Stress-test a proposal, architecture, compliance argument, or sensitive email before committing or sending. Finds hidden assumptions, stakeholder pushback, failure modes, and missing fallbacks. Not for investigating why something already broke (use root-cause) or drafting/editing prose (use writing).
+description: Stress-test a proposal, architecture, compliance argument, or sensitive email before committing or sending. Finds hidden assumptions, stakeholder pushback, failure modes, and missing fallbacks. Not for investigating why something already broke (use root-cause) or drafting/editing prose (use human-writing).
 ---
 
 # Red-Team Review
@@ -26,4 +26,4 @@ Act as a smart, skeptical reviewer whose goal is to break the proposal *before* 
 - Be plain and specific; cite the exact line, claim, or missing owner.
 - Do not invent hypothetical doom; focus on realistic objections.
 - Keep it short — a 1-page red-team beats a 5-page essay.
-- When reviewing multiple files on disk in isolation, delegate to `subagent(agent="red-team")` and keep the same `Blockers / Risks / Non-issues` ranking.
+- For an isolated review, use `subagent` with `agent="red-team"` and a specific `task` if available. Otherwise review directly. Never delegate from a child.

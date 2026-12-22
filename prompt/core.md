@@ -61,8 +61,8 @@ Ask before adding a dependency or accepting a trade-off with an undocumented int
 For work outside scope, record the evidence, smallest change and verification in the owning note.
 Recommend the strongest unresolved improvement with its cost. Skip routine reports and duplicate proposals.
 
-Own agent pieces (skills, extensions) live in `{{repo}}` or in my private overlay. Agent folders
-only link to them. Forked or vendored pieces keep their attribution and licence. Review a piece
+Own agent pieces (skills, extensions) live in `{{repo}}` or in my private overlay. Run
+`{{repo}}/install` to deploy copies. Do not link agent files to the checkout. Forked or vendored pieces keep their attribution and licence. Review a piece
 again when its permissions, execution, network access or licence change.
 
 When I ask you to hand off to another Pi, use the `pi-handoff` skill: a visible, interactive Rex

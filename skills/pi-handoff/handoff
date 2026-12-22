@@ -4,7 +4,11 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-extension="$(cd "$here/../../pi" && pwd)/handoff-status.ts"
+extension="$HOME/.local/lib/agent-config/repo/pi/handoff-status.ts"
+if [[ -f "$here/../../pi/handoff-status.ts" ]]; then
+  extension="$(cd "$here/../../pi" && pwd)/handoff-status.ts"
+fi
+[[ -f "$extension" ]] || { echo "handoff: run agent-config/install first" >&2; exit 1; }
 rules="$here/handoff-rules.md"
 review_rules="$here/review-rules.md"
 state_root="${PI_HANDOFF_HOME:-$HOME/.cache/pi-handoff}"

@@ -3,7 +3,7 @@
 
 The source is the files in PARTS, in that order. Each comes from the private overlay's prompt/
 folder if it is there, else from this folder; a file in neither place is left out. The overlay is
-$AGENT_CONFIG_PRIVATE or ~/.config/agent-config. `web` prints the custom instructions for web
+$AGENT_CONFIG_PRIVATE, the saved --private folder or ~/.config/agent-config. `web` prints the custom instructions for web
 chat assistants: profile.md plus the entries of preferences.md that its line
 `<!-- web: key, key -->` names. `profile` reports when profile.md was last
 reviewed and marks it reviewed today; a review is due after PROFILE_REVIEW_DAYS.
@@ -20,9 +20,20 @@ import sys
 
 SOURCE = Path(__file__).resolve().parent
 HOME = Path.home()
-OVERLAY = Path(
-    os.environ.get("AGENT_CONFIG_PRIVATE") or HOME / ".config/agent-config"
-).expanduser()
+
+
+def overlay_source():
+    if private := os.environ.get("AGENT_CONFIG_PRIVATE"):
+        return Path(private).expanduser()
+    record = HOME / ".local/state/agent-config/installed.json"
+    if record.is_file() and (source := json.loads(record.read_text()).get("overlay")):
+        if not Path(source).is_dir():
+            sys.exit(f"prompt: missing private overlay: {source}")
+        return Path(source)
+    return HOME / ".config/agent-config"
+
+
+OVERLAY: Path
 PARTS = ("core.md", "{agent}.part.md", "project.md", "profile.md", "preferences.md")
 TARGETS = {
     "claude": HOME / ".claude/CLAUDE.md",
@@ -207,4 +218,5 @@ def main():
 
 
 if __name__ == "__main__":
+    OVERLAY = overlay_source()
     sys.exit(main())

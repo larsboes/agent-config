@@ -1,14 +1,15 @@
 # Pi extensions
 
-[`install.json`](../install.json) lists the extensions that the installer links into
-`~/.pi/agent/extensions/`. Pi loads that folder, and `/reload` picks up an edit.
+Run `./install` from the repository root, then `/reload` in Pi. The installer registers
+the [listed extensions](../install.json) in `~/.pi/agent/settings.json`. Pi reads the deployed
+copies, not the checkout. Do not also put them in `~/.pi/agent/extensions/`.
 
 | Extension | What it does |
 |---|---|
 | `command-guard.ts` | Blocks reads of secret files and asks before a command that is hard to undo, with the rules in [`guard/`](../guard). Adds `env_exec`, which runs a command with named variables from an env file and removes their values from the output, and `env_keys`, which lists the names in an env file. It is an accident guard, not a sandbox. |
 | `folder-gate.ts` | Restricts configured folders to allowed providers, locks sessions that touch them, masks them in `bash` via `bwrap` on Linux/WSL, and asks before configured commands (`~/.pi/agent/folder-gate.json` or private overlay; no-ops if absent). See [`example/folder-gate.json`](../example/folder-gate.json). |
 | `folder-models.ts` | Switches fresh sessions to per-folder default models from `~/.pi/agent/folder-models.json` (or private overlay). `/folder-model [set \| remove]` manages rules. See [`example/folder-models.json`](../example/folder-models.json). |
-| `subagent.ts` | Delegates one task or parallel tasks to isolated Pi subagents defined in `~/.pi/agent/agents/*.md` or `.pi/agents/*.md`, inheriting `folder-gate` provider locks. `/agents` lists available subagents. |
+| `subagent.ts` | Runs [read-only reviewers](#read-only-reviewers) under the parent provider. `/agents` lists them. |
 | `persist-check.ts` | Runs the [persist check](../persist-check/README.md) near a context or quota limit |
 | `chatgpt-usage.ts` | Shows the signed-in ChatGPT account and its usage limits while an OpenAI model is active. `/usage` refreshes. `/usage reset` uses one limit reset after a confirmation and cannot be undone. |
 | `review.ts` | `/review [uncommitted \| branch <base> \| commit <sha>] [-- focus]` reviews a change in a fresh branch of the session. `/end-review` returns with the findings. |
@@ -17,7 +18,7 @@
 | [`pi-questions`](pi-questions/README.md) | The `ask`, `quiz` and `narrow` tools |
 | [`pi-web-access`](pi-web-access/README.md) | Web search and page extraction. Vendored; see [UPSTREAM.md](pi-web-access/UPSTREAM.md). |
 
-Two extensions are not linked:
+Two extensions load only on request:
 
 - `handoff-status.ts` writes Pi's state to a file. The [`handoff`](../skills/pi-handoff/SKILL.md)
   driver loads it with `pi -e`.
@@ -26,6 +27,31 @@ Two extensions are not linked:
 `chatgpt-usage.ts` calls undocumented ChatGPT endpoints with Pi's `OpenAI Codex (legacy)` login.
 Sign in to that provider and to `openai` with the same account. Otherwise the footer shows
 "account mismatch".
+
+## Read-only reviewers
+
+Use `subagent` with `agent: "red-team"` and a specific `task`, or supply a `tasks` array.
+The bundled reviewer uses the [red-team skill](../skills/red-team/SKILL.md).
+For another reviewer, put a regular Markdown file in `~/.pi/agent/agents/`:
+
+```markdown
+---
+name: scout
+description: Trace a call across files
+tools: read, grep, find
+---
+Report the call chain with file paths and line numbers.
+```
+
+Project definitions and symlinks do not load. Each definition must name tools from
+`read`, `grep`, `find` and `ls`. A different provider in `model` falls back to the parent model.
+Children load only the command and folder guards, without project settings, skills or context files.
+The tool list limits writes, not which readable files a reviewer can see. It is not a filesystem sandbox.
+Use a visible [Pi handoff](../skills/pi-handoff/SKILL.md) for interactive work.
+
+With folder restrictions, delegation from an allowed provider locks the parent before results arrive.
+Without `bwrap` (including on macOS), other providers cannot run Bash while restrictions apply.
+Neither example config activates until you copy it into the agent folder or deploy it from an overlay.
 
 ## Web access
 

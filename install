@@ -6,12 +6,12 @@
   ./check [--json] [claude] [pi] [agy]         report what is missing or different
 
 Everything is deployed as real files (no symlinks for installed commands, extensions or skills).
-The installer copies this repository to ~/.local/lib/agent-config/repo and points every hook,
+The installer deploys tracked files and runtime dependencies to ~/.local/lib/agent-config/repo and points every hook,
 Pi extension path and command shim there, so the clone can move or go away after the install.
 Run ./install again after a git pull to update the deployed copies.
 
 install.json lists what is installed. The private overlay can add entries or skip some. The
-overlay is $AGENT_CONFIG_PRIVATE or ~/.config/agent-config, which --private links to DIR.
+overlay source is $AGENT_CONFIG_PRIVATE, the saved --private folder or ~/.config/agent-config.
 
 The installer first makes the whole plan. If a file or folder that it did not create, or that
 you edited after the install, is in the way, it reports every conflict, changes nothing and
@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -75,21 +76,73 @@ def digest_text(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def ignored(relative):
-    return any(part in IGNORED for part in relative.parts) or relative.name.endswith(
-        ".pyc"
+def tree(folder, *, exclude=()):
+    """Hash regular files only. Never follow links during a copy or cleanup."""
+    files = {}
+    def fail(error):
+        raise error
+
+    for directory, dirs, names in os.walk(folder, onerror=fail):
+        parent = Path(directory)
+        dirs[:] = [d for d in dirs if d not in IGNORED and d not in exclude]
+        for name in dirs + names:
+            if (parent / name).is_symlink():
+                raise Conflict(f"unexpected symlink: {parent / name}")
+        for name in names:
+            if name not in IGNORED and not name.endswith(".pyc"):
+                path = parent / name
+                files[str(path.relative_to(folder))] = digest_file(path)
+    return files
+
+
+def repo_tree(web):
+    """Only tracked files and the web extension's locked production packages."""
+    result = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True
     )
+    if result.returncode:
+        raise Conflict(f"cannot list tracked files in {ROOT}: {result.stderr.strip()}")
+    files = {}
+    for rel in result.stdout.split("\0"):
+        if not rel:
+            continue
+        path = ROOT / rel
+        if path.is_symlink() or not path.resolve().is_relative_to(ROOT):
+            raise Conflict(f"unexpected symlink: {path}")
+        files[rel] = digest_file(path)
+    if web:
+        base = ROOT / "pi/pi-web-access"
+        packages = read_object(base / "package-lock.json")["packages"]
+        for rel, package in packages.items():
+            if not rel or package.get("dev") or package.get("peer"):
+                continue
+            folder = base / rel
+            if not folder.resolve().is_relative_to(base / "node_modules") or folder.is_symlink():
+                raise Conflict(f"invalid package path: {folder}")
+            if not (folder / "package.json").is_file():
+                if package.get("optional"):
+                    continue
+                raise Conflict(f"missing production dependency: {folder}. Run npm ci in {base}")
+            for name, digest in tree(folder, exclude={"node_modules"}).items():
+                files[str(folder.relative_to(ROOT) / name)] = digest
+    return files
 
 
-def tree(folder):
-    """{relative path: sha256} of every regular file below folder."""
-    if not folder.is_dir():
-        return {}
-    return {
-        str(path.relative_to(folder)): digest_file(path)
-        for path in sorted(folder.rglob("*"))
-        if path.is_file() and not ignored(path.relative_to(folder))
-    }
+def source_tree(source, target, data):
+    if target == DEPLOY_REPO:
+        return repo_tree(ROOT / "pi/pi-web-access" in data["extensions"])
+    if target == DEFAULT_OVERLAY:
+        files = {}
+        for name in ("guard.json", "folder-gate.json", "folder-models.json", "night-queue"):
+            path = source / name
+            if path.is_symlink():
+                raise Conflict(f"unexpected symlink: {path}")
+            if path.is_dir():
+                files.update({f"{name}/{rel}": h for rel, h in tree(path).items()})
+            elif path.is_file():
+                files[name] = digest_file(path)
+        return files
+    return tree(source)
 
 
 def owned_link(path, source, recorded_links):
@@ -105,11 +158,12 @@ def owned_link(path, source, recorded_links):
     )
 
 
-def copy_dir_step(target, source, recorded_entry, recorded_links):
+def copy_dir_step(target, source, recorded_entry, recorded_links, data):
     """Make folder target an exact copy of source: (text, apply), or None when current."""
     if not source.is_dir():
         raise Conflict(f"missing source: {source}")
-    wanted = tree(source)
+    wanted = source_tree(source, target, data)
+    have = {}
     recorded_files = (recorded_entry or {}).get("files")
     if target.is_symlink():
         if not owned_link(target, source, recorded_links):
@@ -121,7 +175,6 @@ def copy_dir_step(target, source, recorded_entry, recorded_links):
         have = tree(target)
         if recorded_files is None and have != wanted:
             raise Conflict(f"{target} exists and was not installed by this repository")
-    have = {} if target.is_symlink() or not target.exists() else tree(target)
     write = [rel for rel, digest in wanted.items() if have.get(rel) != digest]
     remove = [rel for rel in have if rel not in wanted]
     if recorded_files is not None:
@@ -142,9 +195,17 @@ def copy_dir_step(target, source, recorded_entry, recorded_links):
 
 
 def apply_copy_dir(target, source, write, remove):
-    if target.is_symlink():
-        target.unlink()
-    target.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink() or not target.exists():
+        # Finish the new folder before detaching a live skill or vault configuration.
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            staged = Path(tmp) / "copy"
+            staged.mkdir()
+            apply_copy_dir(staged, source, write, remove)
+            if target.is_symlink():
+                target.unlink()
+            staged.rename(target)
+        return
     for rel in write:
         destination = target / rel
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -184,12 +245,14 @@ def apply_copy_file(target, source):
     shutil.copy2(source, target)
 
 
-def copy_item_step(target, source, recorded_entry, recorded_links):
+def copy_item_step(target, source, recorded_entry, recorded_links, data):
     """Copy either a regular file or a directory."""
     if not source.exists():
         raise Conflict(f"missing source: {source}")
+    if source.is_symlink() or target.parent.is_symlink():
+        raise Conflict(f"expected regular source and destination folder: {source} -> {target}")
     if source.is_dir():
-        return copy_dir_step(target, source, recorded_entry, recorded_links)
+        return copy_dir_step(target, source, recorded_entry, recorded_links, data)
     return copy_file_step(target, source, recorded_entry, recorded_links)
 
 
@@ -223,6 +286,8 @@ def manifest(overlay):
         for kind in ("hooks", "setup"):
             data[kind] = [entry for entry in data[kind] if entry["name"] not in skip]
         data["prompts"] = [a for a in data["prompts"] if f"{a}-prompt" not in skip]
+    if not os.environ.get("AGENT_CONFIG_PRIVATE") and overlay != DEFAULT_OVERLAY:
+        data["overlay"] = str(overlay)
     return data
 
 
@@ -516,6 +581,7 @@ def load_record():
     try:
         data = json.loads(RECORD.read_text())
         return {
+            "overlay": data.get("overlay"),
             "copies": dict(data.get("copies") or {}),
             "shims": dict(data.get("shims") or {}),
             "settings": list(data.get("settings") or []),
@@ -529,6 +595,8 @@ def load_record():
 def copy_targets(agents, data):
     """(agent, target path, source path) of every file or folder copy in the manifest."""
     targets = [("deploy", DEPLOY_REPO, ROOT)]
+    if data.get("overlay"):
+        targets.append(("deploy", DEFAULT_OVERLAY, Path(data["overlay"])))
     for source in data["commands"]:
         if not source.is_relative_to(ROOT):
             targets.append(("commands", deployed_source(source, "commands"), source))
@@ -547,9 +615,9 @@ def copy_targets(agents, data):
     return targets
 
 
-def copy_record_entry(source):
+def copy_record_entry(source, target, data):
     if source.is_dir():
-        return {"kind": "dir", "files": tree(source)}
+        return {"kind": "dir", "files": source_tree(source, target, data)}
     return {"kind": "file", "hash": digest_file(source)}
 
 
@@ -565,7 +633,7 @@ def save_record(agents, overlay):
     """Record what is in place exactly as the installer writes it, now or in an earlier run."""
     data, record = manifest(overlay), load_record()
     copies = record["copies"] | {
-        str(target): copy_record_entry(source)
+        str(target): copy_record_entry(source, target, data)
         for _, target, source in copy_targets(agents, data)
         if source.exists()
     }
@@ -593,6 +661,11 @@ def save_record(agents, overlay):
         if piece not in hooks:
             hooks.append(piece)
     new = {
+        "overlay": data.get("overlay", record.get("overlay")),
+        "links": {
+            path: dest for path, dest in record["links"].items()
+            if os.path.islink(path) and os.readlink(path) == dest
+        },
         "copies": {
             target: entry
             for target, entry in sorted(copies.items())
@@ -617,8 +690,7 @@ def save_record(agents, overlay):
             if has_piece(read_object(Path(piece["file"]).expanduser()), piece)
         ],
     }
-    current_record = load_record()
-    if new != {key: current_record[key] for key in new} or current_record["links"]:
+    if new != record:
         write_json(RECORD, new)
 
 
@@ -689,33 +761,6 @@ def stale_steps(folder, wanted, record):
     return steps
 
 
-# ---------- overlay link helper ----------
-
-
-def link_change(link, source):
-    """What to do so that link points to source: None, "link" or "relink"."""
-    if not source.exists():
-        raise Conflict(f"missing source: {source}")
-    if link.is_symlink():
-        if link.resolve() == source.resolve():
-            return None
-        target = Path(os.path.normpath(link.parent / os.readlink(link)))
-        if target.is_relative_to(ROOT):
-            return "relink"
-        raise Conflict(f"{link} links to {target}")
-    if link.exists():
-        raise Conflict(f"{link} exists and is not a link")
-    return "link"
-
-
-def make_link(link, source):
-    if link_change(link, source) == "relink":
-        link.unlink()
-    if not link.is_symlink():
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(source)
-
-
 # ---------- plan ----------
 
 
@@ -734,6 +779,8 @@ def plan(agents, overlay):
     data = manifest(overlay)
     changes, conflicts = [], []
     record = load_record()
+    if data.get("overlay") and data["overlay"] != record.get("overlay"):
+        changes.append(("deploy", f"remember overlay source {overlay}", lambda: None))
 
     def attempt(agent, step):
         try:
@@ -748,7 +795,7 @@ def plan(agents, overlay):
         attempt(
             agent,
             lambda t=target, s=source: copy_item_step(
-                t, s, record["copies"].get(str(t)), record["links"]
+                t, s, record["copies"].get(str(t)), record["links"], data
             ),
         )
 
@@ -876,37 +923,19 @@ def main():
     if unknown := set(args.agents) - set(AGENTS):
         parser.error(f"unknown agent: {', '.join(sorted(unknown))}")
     agents = [a for a in AGENTS if a in args.agents] or list(AGENTS)
-    overlay = Path(
-        os.environ.get("AGENT_CONFIG_PRIVATE") or DEFAULT_OVERLAY
-    ).expanduser()
-    first = []
-    if args.private:
-        if os.environ.get("AGENT_CONFIG_PRIVATE"):
-            parser.error("--private and AGENT_CONFIG_PRIVATE exclude each other")
-        overlay = args.private.expanduser().resolve()
-        if not overlay.is_dir():
-            parser.error(f"--private: {overlay} is not a folder")
-        try:
-            if link_change(DEFAULT_OVERLAY, overlay):
-                first = [
-                    (
-                        "overlay",
-                        f"link {DEFAULT_OVERLAY} -> {overlay}",
-                        lambda: make_link(DEFAULT_OVERLAY, overlay),
-                    )
-                ]
-        except Conflict as error:
-            sys.exit(f"install: {error}")
-    if not overlay.is_dir() and (
-        os.environ.get("AGENT_CONFIG_PRIVATE") or DEFAULT_OVERLAY.is_symlink()
-    ):
-        # Without this, its copies and hooks would count as no longer listed.
+    private = os.environ.get("AGENT_CONFIG_PRIVATE")
+    if args.private and private:
+        parser.error("--private and AGENT_CONFIG_PRIVATE exclude each other")
+    source = args.private or private or load_record().get("overlay")
+    overlay = Path(source).expanduser().resolve() if source else DEFAULT_OVERLAY
+    if not source and DEFAULT_OVERLAY.is_symlink():
+        overlay = DEFAULT_OVERLAY.resolve()
+    if not overlay.is_dir() and (source or DEFAULT_OVERLAY.is_symlink()):
         sys.exit(f"install: the private overlay {overlay} is not a folder")
     if args.check:
         return check(agents, overlay, args.json)
 
     changes, conflicts = plan(agents, overlay)
-    changes = first + changes
     if conflicts:
         for agent, text in conflicts:
             print(f"conflict {agent}: {text}", file=sys.stderr)

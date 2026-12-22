@@ -10,7 +10,8 @@ It is written for macOS. `contain` and `night-queue` run only there. The rest is
 
 You need Git, Python 3, [Bun](https://bun.sh) and Node with npm.
 
-1. Clone the repository to any folder. The installer deploys copies to `~/.local/lib/agent-config`, so the clone can move afterwards; re-run `./install` after `git pull` to update deployed files.
+1. Clone the repository. Edit the sources there, not the deployed files.
+   Run `./install` after a pull, a source change or a move. Run `/reload` in existing Pi sessions.
 2. Fetch the two parts that need a download, from the root of the clone:
 
    ```sh
@@ -32,17 +33,17 @@ You need Git, Python 3, [Bun](https://bun.sh) and Node with npm.
 
 | Kind | Where it goes |
 |---|---|
-| Deployed repo | Real copy in `~/.local/lib/agent-config/repo` (and overlay copies in `overlay/`) |
+| Deployed repo | Tracked files and Pi Web Access production packages in `~/.local/lib/agent-config/repo`. Private commands and extensions go in the adjacent `overlay/` folder. |
 | Commands | Executable shims in `~/.local/bin` pointing into `~/.local/lib/agent-config` |
 | Pi extensions | Extension paths in `~/.pi/agent/settings.json` (`extensions`) pointing into `~/.local/lib/agent-config` |
 | Skills | Real copied folders in `~/.claude/skills` for Claude Code, and in `~/.agents/skills` for Pi and Antigravity |
 | Hooks | Entries in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
 | Prompts | `~/.claude/CLAUDE.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md` |
 
-The installer never replaces a file, folder, link, prompt or status line that it did not create, or
-that you edited after the install. It lists every conflict and changes nothing. Move your file away,
-or name the entry under `skip` in the overlay's `install.json`. For a prompt you wrote yourself,
-`prompt/prompt apply` keeps a dated backup and replaces it.
+The first install replaces legacy links to the listed sources with copies. It leaves unrelated links alone.
+The installer checks for conflicting files and edits to managed copies before changing anything.
+Move conflicting files aside or use `skip` in the overlay. Generated prompts are rebuilt from source.
+For a hand-written prompt, `prompt/prompt apply` keeps a dated backup before replacing it.
 
 When you remove an entry from `install.json` or name it under `skip`, the next install removes its copy,
 shim, extension path or hook. The installer keeps a record of hashes and entries it put in place in
@@ -54,7 +55,7 @@ Before its first change to an agent's JSON file, the installer saves a copy with
 `.before-agent-config`.
 
 To uninstall, delete `~/.local/lib/agent-config`, the command shims, copied skills, extension paths,
-hook entries, generated prompts and that record.
+hook entries, generated prompts and that record. Remove the runtime overlay only if it is a deployed copy.
 
 ## What each piece does
 
@@ -116,9 +117,11 @@ cp -R example ~/my-agent-overlay
 ./install --private ~/my-agent-overlay
 ```
 
-`--private` links the folder to `~/.config/agent-config`, where every tool looks for it. The
-environment variable `AGENT_CONFIG_PRIVATE` names another folder. Hooks see that variable only if
-the agent's own environment has it, so prefer the link.
+`--private` saves the source path in the install record. It copies runtime settings to
+`~/.config/agent-config` without creating links. A legacy link there migrates on the next install.
+The prompt generator reads the original source. After moving it, run `./install --private NEW_PATH`.
+Without a saved source, a regular folder at `~/.config/agent-config` remains its own source.
+`AGENT_CONFIG_PRIVATE` overrides the source for one process. It does not update the runtime overlay.
 
 Every file is optional:
 
@@ -128,6 +131,7 @@ Every file is optional:
 | `prompt/core.md`, `prompt/<agent>.part.md` | Replaces the shared file of the same name |
 | `install.json` | Adds `commands`, `extensions` and `skills`, with paths relative to the overlay. `skip` names entries to leave out: a file or folder name, a hook name, or `claude-prompt`, `pi-prompt`, `agy-prompt`. |
 | `guard.json` | `vault` names a folder of private notes. `protected` lists paths inside it that no agent may touch. Inside the vault, recursive deletion is blocked. If the file is invalid, the guards block every call that they check. |
+| `folder-gate.json`, `folder-models.json` | [Pi folder rules](pi/README.md) |
 | `night-queue/allowlists/<repo>.txt`, `night-queue/config.json` | The commands that the night queue may run, and its schedule |
 
 After a change to the overlay, run `./install` again.

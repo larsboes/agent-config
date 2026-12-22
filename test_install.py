@@ -84,6 +84,8 @@ class Install(unittest.TestCase):
         self.assertTrue((deploy / "pi/command-guard.ts").is_file())
         self.assertTrue((deploy / "guard/secret-rules.ts").is_file())
         self.assertFalse(deploy.is_symlink())
+        self.assertFalse(any(deploy.rglob("node_modules")))
+        self.assertFalse(any(path.is_symlink() for path in self.home.rglob("*")))
 
         shim = self.home / ".local/bin/council"
         self.assertTrue(shim.is_file() and not shim.is_symlink())
@@ -229,7 +231,7 @@ class Install(unittest.TestCase):
             self.assertIn(f"{name} is not set up", result.stderr)
         self.assertEqual(result.returncode, int(bool(missing)))
 
-    def test_overlay_adds_skips_and_private_links_it(self):
+    def test_overlay_adds_skips_and_deploys_runtime_config(self):
         shutil.rmtree(self.overlay)
         shutil.copytree(ROOT / "example", self.overlay)
         # Also add an overlay command and extension to verify they deploy as copies.
@@ -251,7 +253,15 @@ class Install(unittest.TestCase):
         )
         del self.env["AGENT_CONFIG_PRIVATE"]
         self.install("--private", str(self.overlay))
-        self.assertEqual((self.home / ".config/agent-config").resolve(), self.overlay)
+        deployed = self.home / ".config/agent-config"
+        self.assertFalse(deployed.is_symlink())
+        self.assertEqual((deployed / "guard.json").read_bytes(), (self.overlay / "guard.json").read_bytes())
+        self.assertFalse((deployed / "prompt").exists())
+        self.assertFalse((deployed / "install.json").exists())
+        (self.overlay / "guard.json").write_text("{}")
+        self.assertEqual(self.run_tool("check").returncode, 1)
+        self.install()
+        self.assertEqual((deployed / "guard.json").read_text(), "{}")
         skill = self.home / ".claude/skills/my-skill"
         self.assertTrue(skill.is_dir() and not skill.is_symlink())
         self.assertTrue((skill / "SKILL.md").is_file())
@@ -264,6 +274,30 @@ class Install(unittest.TestCase):
         self.assertFalse((self.home / ".gemini/GEMINI.md").exists())
         self.assertIn("## About me", (self.home / ".claude/CLAUDE.md").read_text())
         self.assertEqual(self.run_tool("check").returncode, 0)
+
+    def test_migrates_overlay_and_reads_prompt_from_saved_source(self):
+        del self.env["AGENT_CONFIG_PRIVATE"]
+        deployed = self.home / ".config/agent-config"
+        deployed.parent.mkdir()
+        deployed.symlink_to(self.overlay)
+        (self.overlay / "guard.json").write_text("{}")
+        (self.overlay / "prompt").mkdir()
+        (self.overlay / "prompt/profile.md").write_text("private profile")
+        self.install()
+        self.assertFalse(deployed.is_symlink())
+        self.assertTrue((deployed / "guard.json").is_file())
+        self.assertIn("private profile", (self.home / ".pi/agent/AGENTS.md").read_text())
+        self.assertEqual(self.run_tool("prompt/prompt", "status").returncode, 0)
+        self.assertIn("nothing to do", self.install())
+        self.overlay.rename(self.tmp / "away")
+        self.refuse("is not a folder")
+
+    def test_refuses_link_inside_deployed_skill(self):
+        self.install()
+        target = self.home / ".agents/skills/council/SKILL.md"
+        target.unlink()
+        target.symlink_to(ROOT / "skills/council/SKILL.md")
+        self.refuse("unexpected symlink")
 
     def test_migrates_legacy_symlinks_and_removes_only_its_own_stale_links(self):
         # Simulate an older symlink-based install alongside user-owned files/links.

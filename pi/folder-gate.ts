@@ -21,7 +21,7 @@ const PATH_TOOLS = new Set(["read", "write", "edit", "ls", "grep", "find"]);
 const RECURSIVE_TOOLS = new Set(["grep", "find"]);
 
 const expand = (p: string) => resolve(p.replace(/^~(?=\/|$)/, HOME));
-const canonical = (p: string) => {
+export const canonical = (p: string) => {
 	// Resolve symlinks of the longest existing prefix, so a link into a restricted folder is caught.
 	let head = p;
 	const tail: string[] = [];
@@ -46,7 +46,7 @@ export function resolveFolderGateConfigPath(): string | undefined {
 	return candidates.find((p) => existsSync(p));
 }
 
-function loadConfig(): { file?: string; config: FolderGateConfig } {
+export function loadConfig(): { file?: string; config: FolderGateConfig } {
 	const file = resolveFolderGateConfigPath();
 	if (!file || !existsSync(file)) {
 		return {
@@ -90,8 +90,10 @@ export default function (pi: ExtensionAPI) {
 		...config.confirmPatterns.map((p) => ({ label: p.label, pattern: new RegExp(p.regex) })),
 	];
 	let restricted: string[] = [];
+	let aliases = new Map<string, string>();
 	const refresh = () => {
-		restricted = [...new Set(config.restrictedPaths.map(expand).filter((p) => existsSync(p)).map(canonical))];
+		aliases = new Map(config.restrictedPaths.map(expand).map((path) => [path, canonical(path)]));
+		restricted = [...new Set(aliases.values())];
 	};
 	refresh();
 
@@ -104,6 +106,7 @@ export default function (pi: ExtensionAPI) {
 	};
 	const pathForms = (root: string, cwd: string) => [
 		root,
+		...[...aliases].filter(([, path]) => path === root).map(([alias]) => alias),
 		...(inside(root, HOME) ? ["~" + root.slice(HOME.length), "$HOME" + root.slice(HOME.length)] : []),
 		...(inside(root, cwd) && root !== cwd ? [root.slice(cwd.length + 1), "./" + root.slice(cwd.length + 1)] : []),
 	];
@@ -146,8 +149,8 @@ export default function (pi: ExtensionAPI) {
 		ctx.ui?.setStatus?.("folder-gate-lock", undefined);
 		for (const entry of ctx.sessionManager?.getEntries?.() ?? []) {
 			const e = entry as { type?: string; customType?: string; data?: Partial<Lock> };
-			if (e.type === "custom" && e.customType === LOCK && e.data?.root && restricted.includes(e.data.root)) {
-				lockedBy = { root: e.data.root, reason: e.data.reason ?? "reason not recorded (older lock)" };
+			if (e.type === "custom" && e.customType === LOCK && e.data?.root && restricted.includes(canonical(e.data.root))) {
+				lockedBy = { root: canonical(e.data.root), reason: e.data.reason ?? "reason not recorded (older lock)" };
 				break;
 			}
 		}
@@ -188,6 +191,11 @@ export default function (pi: ExtensionAPI) {
 		const input = (event.input ?? {}) as Record<string, unknown>;
 		const ok = granted(ctx);
 
+		// A child can return restricted text from outside its starting directory.
+		if (event.toolName === "subagent" && ok && restricted.length) {
+			lock(restricted[0], "delegated a review with access to restricted folders", ctx);
+		}
+
 		if (PATH_TOOLS.has(event.toolName)) {
 			const path = toolPath(input, ctx.cwd);
 			const root = hit(path) ?? (RECURSIVE_TOOLS.has(event.toolName) ? above(path) : undefined);
@@ -213,6 +221,9 @@ export default function (pi: ExtensionAPI) {
 		if (masks.length && hit(canonical(ctx.cwd))) {
 			return { block: true, reason: `folder-gate: the working folder is restricted to ${config.allowedProviders.join(", ")}.` };
 		}
+		if (masks.some((root) => !existsSync(root) || !statSync(root).isDirectory())) {
+			return { block: true, reason: "folder-gate: cannot mask a missing or non-directory restriction." };
+		}
 		const interop = config.blockWindowsInterop && existsSync(WSL_INTEROP);
 		if (!BWRAP || (!masks.length && !interop)) {
 			if (masks.length && !BWRAP) return { block: true, reason: "folder-gate: bwrap is not installed, so restricted folders cannot be masked for bash." };
@@ -220,7 +231,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		input.command = [
 			`${BWRAP} --die-with-parent --bind / / --dev-bind /dev /dev --proc /proc`,
-			...masks.filter((m) => statSync(m).isDirectory()).map((m) => `--tmpfs ${quote(m)}`),
+			...masks.map((m) => `--tmpfs ${quote(m)}`),
 			...(interop ? [`--tmpfs ${WSL_INTEROP} --unsetenv WSL_INTEROP`] : []),
 			`--chdir ${quote(ctx.cwd)} -- /bin/bash --noprofile --norc -c ${quote(command)}`,
 		].join(" ");
