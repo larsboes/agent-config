@@ -85,6 +85,10 @@ also add `permissions.deny` rules for the Read and Edit tools.
 | [`first-principles`](skills/first-principles/SKILL.md) | Separate real constraints from inherited ones |
 | [`modern-web-guidance`](skills/modern-web-guidance/SKILL.md) | Read local guides on current HTML, CSS and JavaScript |
 | [`pi-handoff`](skills/pi-handoff/SKILL.md) | Run a Pi worker or reviewer in a visible pane of the Rex terminal |
+| [`controlled-english`](skills/controlled-english/SKILL.md) | Rewrite instructions so that an agent cannot misread them |
+| [`human-writing`](skills/human-writing/SKILL.md) | Draft and revise prose for people |
+| [`knowledge-structure`](skills/knowledge-structure/SKILL.md) | Decide where a fact goes, and how to link and cite it |
+| [`ui-ux-design`](skills/ui-ux-design/SKILL.md) | Review one screen or interaction |
 | [`wrap-up`](skills/wrap-up/SKILL.md) | Finish a task in a fixed order: check, install, docs, commit, report |
 
 ### Prompt
@@ -143,6 +147,9 @@ This setup depends on these projects, includes parts of them or takes ideas from
 | [LifeOS](https://github.com/danielmiessler/LifeOS) | Adapted from | The `council` and `first-principles` skills follow its methods |
 | [agent-browser](https://github.com/vercel-labs/agent-browser) | Dependency, source | Browser command line behind the skill of the same name |
 | [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance) | Source | Pinned guides on current HTML, CSS and client JavaScript |
+| [asd-ste100-skill](https://github.com/danyuchn/asd-ste100-skill) | Source | Origin of the `controlled-english` skill |
+| [human-voice](https://github.com/stephenoffer/human-voice) | Source | Linter in `human-writing` |
+| [vibecoded-design-tells](https://github.com/JCarterJohnson/vibecoded-design-tells) | Source | Pattern catalog in `human-writing` |
 | [pi-vs-claude-code](https://github.com/disler/pi-vs-claude-code) | Inspiration | Its damage-control extension is prior art for the guard on destructive commands |
 | [claude-code-hooks-mastery](https://github.com/disler/claude-code-hooks-mastery) | Inspiration | Shows checks that run right after each edit, as `lint-edit` does |
 | [Interceptor](https://github.com/Hacker-Valley-Media/Interceptor) | Optional dependency | Controls a signed-in browser and native Mac apps |
@@ -164,5 +171,7 @@ Own work is under the [MIT licence](LICENSE). These parts have other authors:
 | `pi/pi-web-access` | [nicobailon/pi-web-access](https://github.com/nicobailon/pi-web-access), with [local changes](pi/pi-web-access/UPSTREAM.md) | [MIT](pi/pi-web-access/LICENSE) |
 | `pi/review.ts` | Idea and API use follow `extensions/review.ts` in [mitsuhiko/agent-stuff](https://github.com/mitsuhiko/agent-stuff) | Apache-2.0 |
 | `skills/council`, `skills/first-principles`, the method of `council/` | Adapted from [LifeOS](https://github.com/danielmiessler/LifeOS) by Daniel Miessler | [MIT](skills/council/LICENSE-LifeOS) |
+| `skills/controlled-english` | [danyuchn/asd-ste100-skill](https://github.com/danyuchn/asd-ste100-skill), [modified](skills/controlled-english/SOURCE.md) | [MIT](skills/controlled-english/LICENSE) |
+| `skills/human-writing` | [stephenoffer/human-voice](https://github.com/stephenoffer/human-voice) and [JCarterJohnson/vibecoded-design-tells](https://github.com/JCarterJohnson/vibecoded-design-tells), [modified](skills/human-writing/SOURCE.md) | MIT: [human-voice](skills/human-writing/LICENSE-human-voice), [vibecoded-design-tells](skills/human-writing/LICENSE-vibecoded-design-tells) |
 | `skills/agent-browser` | [vercel-labs/agent-browser](https://github.com/vercel-labs/agent-browser), [modified](skills/agent-browser/SOURCE.md) | [Apache-2.0](skills/agent-browser/LICENSE) |
 | `skills/modern-web-guidance` | [GoogleChrome/modern-web-guidance](https://github.com/GoogleChrome/modern-web-guidance), [modified](skills/modern-web-guidance/SOURCE.md) | [Apache-2.0](skills/modern-web-guidance/LICENSE) |

@@ -18,10 +18,14 @@
   ],
   "skills": [
     "skills/agent-browser",
+    "skills/controlled-english",
     "skills/council",
     "skills/first-principles",
+    "skills/human-writing",
+    "skills/knowledge-structure",
     "skills/modern-web-guidance",
     "skills/pi-handoff",
+    "skills/ui-ux-design",
     "skills/wrap-up"
   ],
   "prompts": ["claude", "pi", "agy"],

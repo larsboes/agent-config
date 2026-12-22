@@ -28,6 +28,7 @@ for test in test_install.py */test_*.py; do
     [[ "$test" == contain/* ]] || part python python3 -m unittest "$test"
 done
 part python python3 -m unittest discover -s contain
+part python python3 skills/controlled-english/scripts/ste-lint.py --selftest
 part handoff bash skills/pi-handoff/test-handoff
 part handoff node --test pi/rex-handoff/handoff.test.ts
 part bun bun test ./guard ./pi/persist-check.test.ts ./pi/review.test.ts ./pi/secrets-guard.test.ts ./pi/usage-footer.test.ts

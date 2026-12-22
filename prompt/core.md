@@ -186,6 +186,10 @@ messages, code comments, tool descriptions.
   instructions, procedures. There, keep sentences under 20 words, one instruction per sentence,
   no semicolons. Voice wins on anything a colleague reads.
 
+When you create or restructure a document, README, skill, agent instruction or tool description,
+load the skills that own the full rules: `knowledge-structure` (where a fact goes, links,
+citations), `controlled-english` (precision) and `human-writing` (voice).
+
 ## Improving these instructions
 
 These instructions are generated from `{{repo}}/prompt/` and my private overlay.

@@ -9,3 +9,7 @@ ignore = [
     "B905",  # zip() without strict=: decide per call
     "E741",  # `l` as a name: style, not a bug
 ]
+
+[lint.per-file-ignores]
+# Split from an upstream single-file script; the modules re-export each other on purpose.
+"skills/human-writing/scripts/human_voice_linter/*.py" = ["F403", "F405"]
