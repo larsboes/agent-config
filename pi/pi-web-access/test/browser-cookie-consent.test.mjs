@@ -120,6 +120,21 @@ posixTest("\"No\" returns the setup hint and is not asked again this session", (
 	assert.deepEqual(helpers, []);
 });
 
+posixTest("an explicit \"allowBrowserCookies\": false returns the setup hint without asking, and /google-account can still turn it on", () => {
+	const { results, config, helpers } = runPi({
+		hasUI: true,
+		answers: ["Yes, always (saves to web-search.json)"],
+		config: { allowBrowserCookies: false },
+		calls: `results.push(await run("fetch_content", { url: video })); results.push(await command("google-account"));`,
+	});
+	assert.deepEqual(results.map((result) => result.selects), [0, 1]);
+	// Local change: an explicit "no" gets no suggestion to turn it on.
+	assert.match(results[0].text, /Browser cookie access is explicitly off/);
+	assert.doesNotMatch(results[0].text, /or run \/google-account/);
+	assert.equal(config.allowBrowserCookies, true);
+	assert.ok(helpers.length > 0, "browser data is read only after /google-account turns access on");
+});
+
 posixTest("web_search asks only when Gemini was requested, never during automatic provider selection", () => {
 	const { results } = runPi({
 		hasUI: true,

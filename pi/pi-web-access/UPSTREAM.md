@@ -2,23 +2,21 @@
 
 Source: [nicobailon/pi-web-access](https://github.com/nicobailon/pi-web-access) by Nico Bailon, [MIT](LICENSE).
 
-Base commit: `4427fb2044adcd176ced091dc82ff787f3b039ff`
+Base commit: `6c61f34733305c11d36a37fd0201cd5f11222060`
 
 ## Local changes
 
-- **Cookie consent.** In [the consent policy](gemini-web-config.ts), `allowBrowserCookies: false`
-  stops consent prompts that a tool starts, and keeps browser profile names out of setup hints.
-  An environment opt-in or a session grant still takes precedence.
+- **Cookie consent.** With `allowBrowserCookies: false`, [the setup hints](gemini-web.ts) do not name browser profiles
+  and do not suggest turning the access on. Upstream already stops the consent prompts.
   [Test](test/browser-cookie-consent.test.mjs).
 - **Exa retry.** Keyless Exa retries a filtered search on the basic MCP tool only if Exa reports that
   the advanced tool is missing. Rate limits and other failures do not trigger the retry.
   [Test](test/exa-mcp-replies.test.mjs).
 - **Dependencies.** The [manifest](package.json) raises the minimum Undici version to 8.14.1 for its
-  [security fixes](https://github.com/nodejs/undici/releases/tag/v8.14.1), raises linkedom to 0.18.15 for
-  css-what 8.1.0, and updates defuddle, the MCP SDK, TypeBox, TypeScript and the Pi packages used for tests.
-- **Docs.** The README and changelog describe the consent change.
-- **Left out.** `.github/`, `banner.png` and `pi-web-fetch-demo.mp4`. `package.json` still names the
-  two media files, so that updates merge cleanly.
+  [security fixes](https://github.com/nodejs/undici/releases/tag/v8.14.1), forces fixed versions of minimatch and
+  semver, and updates defuddle, the MCP SDK, TypeBox, TypeScript and the Pi packages used for tests.
+- **Left out.** `.github/`, `banner.png` and `pi-web-fetch-demo.mp4`. `package.json` still names
+  the banner, so that updates merge cleanly.
 
 ## Bring in a newer version
 

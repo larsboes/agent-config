@@ -3,10 +3,9 @@ import { getWebSearchConfigPath } from "./utils.ts";
 
 const CONFIG_PATH = getWebSearchConfigPath();
 
-interface BrowserCookieConfig {
-	chromeProfile?: unknown;
-	browserCookies?: unknown;
-	allowBrowserCookies?: unknown;
+interface GeminiWebConfig {
+	browserCookies?: BrowserCookieSelection;
+	allowBrowserCookies?: boolean;
 }
 
 const BROWSER_COOKIE_PRESETS = ["helium", "ardia", "chrome", "brave", "arc", "chromium", "edge"] as const;
@@ -17,7 +16,7 @@ export interface BrowserCookieSelection {
 	profile?: string;
 }
 
-let cachedSelection: BrowserCookieSelection | undefined;
+let cachedConfig: GeminiWebConfig | null = null;
 // Set when the user allows browser cookie access for this session only; never written to config.
 let sessionGrant: BrowserCookieSelection | null = null;
 
@@ -64,26 +63,34 @@ export function parseBrowserCookiePreset(value: unknown, label: string): Browser
 	return preset;
 }
 
-function readBrowserCookieConfig(): BrowserCookieConfig {
-	if (!existsSync(CONFIG_PATH)) return {};
+function loadConfig(): GeminiWebConfig {
+	if (cachedConfig) return cachedConfig;
+	if (!existsSync(CONFIG_PATH)) {
+		cachedConfig = {};
+		return cachedConfig;
+	}
+
 	const rawText = readFileSync(CONFIG_PATH, "utf-8");
+	let raw: { chromeProfile?: unknown; browserCookies?: unknown; allowBrowserCookies?: unknown };
 	try {
-		return JSON.parse(rawText) as BrowserCookieConfig;
+		raw = JSON.parse(rawText) as { chromeProfile?: unknown; browserCookies?: unknown; allowBrowserCookies?: unknown };
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		throw new Error(`Failed to parse ${CONFIG_PATH}: ${message}`);
 	}
+
+	if (raw.chromeProfile !== undefined) {
+		throw new Error(`chromeProfile in ${CONFIG_PATH} is no longer supported; use browserCookies.profile`);
+	}
+	cachedConfig = {
+		browserCookies: parseBrowserCookies(raw.browserCookies),
+		allowBrowserCookies: raw.allowBrowserCookies === true,
+	};
+	return cachedConfig;
 }
 
 export function getBrowserCookieSelectionFromConfig(): BrowserCookieSelection {
-	if (!cachedSelection) {
-		const raw = readBrowserCookieConfig();
-		if (raw.chromeProfile !== undefined) {
-			throw new Error(`chromeProfile in ${CONFIG_PATH} is no longer supported; use browserCookies.profile`);
-		}
-		cachedSelection = parseBrowserCookies(raw.browserCookies) ?? {};
-	}
-	return { ...cachedSelection };
+	return { ...loadConfig().browserCookies };
 }
 
 /** The browser a session grant chose, otherwise the configured selection. */
@@ -102,19 +109,32 @@ export function revokeBrowserCookieAccessForSession(): void {
 
 /** Call after writing web-search.json so the next read sees the new browser selection. */
 export function clearGeminiWebConfigCache(): void {
-	cachedSelection = undefined;
+	cachedConfig = null;
 }
 
-export function getBrowserCookieAccessMode(): "allowed" | "denied" | "ask" {
-	if (sessionGrant || process.env.PI_ALLOW_BROWSER_COOKIES === "1" || process.env.FEYNMAN_ALLOW_BROWSER_COOKIES === "1") {
-		return "allowed";
+// Read fresh on every call, so a setting saved by /google-account applies right away.
+function readAllowBrowserCookies(): unknown {
+	if (!existsSync(CONFIG_PATH)) return undefined;
+	const rawText = readFileSync(CONFIG_PATH, "utf-8");
+	let raw: { allowBrowserCookies?: unknown };
+	try {
+		raw = JSON.parse(rawText) as { allowBrowserCookies?: unknown };
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err);
+		throw new Error(`Failed to parse ${CONFIG_PATH}: ${message}`);
 	}
-	const { allowBrowserCookies } = readBrowserCookieConfig();
-	if (allowBrowserCookies === true) return "allowed";
-	if (allowBrowserCookies === false) return "denied";
-	return "ask";
+	return raw.allowBrowserCookies;
 }
 
 export function isBrowserCookieAccessAllowed(): boolean {
-	return getBrowserCookieAccessMode() === "allowed";
+	if (sessionGrant) return true;
+	if (process.env.PI_ALLOW_BROWSER_COOKIES === "1" || process.env.FEYNMAN_ALLOW_BROWSER_COOKIES === "1") {
+		return true;
+	}
+	return readAllowBrowserCookies() === true;
+}
+
+/** True when web-search.json has "allowBrowserCookies": false: the user said no for every session, so don't ask. */
+export function isBrowserCookieAccessTurnedOff(): boolean {
+	return readAllowBrowserCookies() === false;
 }
