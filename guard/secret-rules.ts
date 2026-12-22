@@ -1,7 +1,7 @@
 /**
  * Secret-file and secret-command rules shared by every agent guard.
  *
- * Pi: ../pi/secrets-guard.ts. Antigravity: ./agy-hook.ts. Pure functions only,
+ * Pi: ../pi/command-guard.ts. Antigravity: ./agy-hook.ts. Pure functions only,
  * so every guard blocks the same paths and commands.
  */
 

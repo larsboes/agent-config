@@ -8,7 +8,7 @@ description: Finish a coding task in order - check, install, update docs, commit
 Run the steps in order. Stop at the first step that fails, fix it, and run that step again.
 The repository's `AGENTS.md` owns the commands. This skill only fixes the order.
 
-1. **List this session's files.** Run `sessions .` (the installer links it into `~/.local/bin`). Look for the
+1. **List this session's files.** Run `agent-sessions .` (the installer links it into `~/.local/bin`). Look for the
    "you" marker. Check each uncertain path with `git diff` and inspect new files.
    Antigravity has no edit log here. If attribution is missing, compare each change with
    your tool calls. Leave unrelated or uncertain changes unstaged.

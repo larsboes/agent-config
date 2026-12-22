@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import review from "./review.ts";
-import guard, { registerGuard } from "./secrets-guard.ts";
-import { registerUsage } from "./usage-footer.ts";
+import guard, { registerGuard } from "./command-guard.ts";
+import { registerUsage } from "./chatgpt-usage.ts";
 
 test("project mode keeps guards and review without vault tools or quota resets", async () => {
   const commands: string[] = [];
@@ -36,7 +36,7 @@ test("both command tools check secrets and require approval before destructive a
     registerCommand() {},
     registerTool() {},
   } as unknown as ExtensionAPI);
-  for (const [toolName, field] of [["bash", "command"], ["vault_exec", "cmd"]]) {
+  for (const [toolName, field] of [["bash", "command"], ["env_exec", "cmd"]]) {
     const run = (command: string, confirm?: () => Promise<boolean>) =>
       check({ toolName, input: { [field]: command } }, {
         cwd: "/tmp/example", hasUI: Boolean(confirm), ui: { confirm },

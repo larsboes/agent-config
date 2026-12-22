@@ -141,7 +141,7 @@ Follow the repository's `AGENTS.md` first. Where it is silent:
 - **Finish end to end:** callers, tests and docs in the same change. In your reply, name each
   behavior you drop or change, with the reason.
 - **Other sessions work in parallel.** Before you stage, commit or clean up, run
-  `sessions <repo>`. It marks your session when it can.
+  `agent-sessions <repo>`. It marks your session when it can.
   If attribution is missing, compare the diff with your edits before staging.
   Stage only changes you can attribute to your session.
 - **Install what you change.** If the code runs from an installed copy (an app, a CLI, a

@@ -14,7 +14,7 @@ import {
   parseUsageResponse,
   usageColor,
   windowLabel,
-} from "./usage-footer.ts";
+} from "./chatgpt-usage.ts";
 
 function fakeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url");

@@ -31,7 +31,7 @@ part python python3 -m unittest discover -s contain
 part python python3 skills/controlled-english/scripts/ste-lint.py --selftest
 part handoff bash skills/pi-handoff/test-handoff
 part handoff node --test pi/rex-handoff/handoff.test.ts
-part bun bun test ./guard ./pi/persist-check.test.ts ./pi/review.test.ts ./pi/secrets-guard.test.ts ./pi/usage-footer.test.ts
+part bun bun test ./guard ./pi/persist-check.test.ts ./pi/review.test.ts ./pi/command-guard.test.ts ./pi/chatgpt-usage.test.ts
 part bun bun run --cwd pi typecheck
 part questions bun run --cwd pi/pi-questions check
 part web npm --prefix pi/pi-web-access run -s typecheck

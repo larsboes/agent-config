@@ -17,11 +17,11 @@ import { isSecretReadCommand } from "./secret-rules.ts";
 export function decide(event: { cwd?: string; tool_name?: string; tool_input?: { command?: unknown } }) {
   if (event.tool_name !== "Bash") return {};
   const command = event.tool_input?.command;
-  if (typeof command !== "string") return deny("secrets-guard: the Bash command is missing.");
+  if (typeof command !== "string") return deny("command-guard: the Bash command is missing.");
   const denial = vaultDenial(command, event.cwd ?? process.cwd());
   if (denial) return deny(denial);
   const check = isSecretReadCommand(command);
-  if (check.blocked) return deny(`secrets-guard: ${check.reason}`);
+  if (check.blocked) return deny(`command-guard: ${check.reason}`);
   const risk = destructiveReason(command);
   return risk ? decision("ask", `damage-control: ${risk}.`) : {};
 }
@@ -41,7 +41,7 @@ if (import.meta.main) {
   try {
     result = decide(JSON.parse(await Bun.stdin.text()));
   } catch (error) {
-    result = deny(`secrets-guard: could not check this command (${String(error)}).`);
+    result = deny(`command-guard: could not check this command (${String(error)}).`);
   }
   console.log(JSON.stringify(result));
 }

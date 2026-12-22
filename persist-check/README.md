@@ -23,7 +23,7 @@ the decision. State files are in `~/.cache/agent-config/persist-check/`.
 | Agent | Wiring | Context | Quota |
 |---|---|---|---|
 | Claude Code | `~/.claude/settings.json`: `statusLine` runs `persist-check claude-statusline`, `SessionStart` runs `persist-check claude-start`, `Stop` runs `persist-check claude-stop` | statusLine `context_window.used_percentage` | statusLine `rate_limits` 5-hour and 7-day, subscribers only |
-| Pi | [`pi/persist-check.ts`](../pi/persist-check.ts) on `before_agent_start` (first run) and `agent_before_settle`, interactive sessions only | `ctx.getContextUsage().percent` | ChatGPT windows from [`usage-footer.ts`](../pi/usage-footer.ts) |
+| Pi | [`pi/persist-check.ts`](../pi/persist-check.ts) on `before_agent_start` (first run) and `agent_before_settle`, interactive sessions only | `ctx.getContextUsage().percent` | ChatGPT windows from [`chatgpt-usage.ts`](../pi/chatgpt-usage.ts) |
 | Antigravity | `~/.gemini/config/hooks.json`: `Stop` runs `persist-check agy-stop` | not exposed to hooks | `agy usage`, cached for `AGY_USAGE_TTL_SECONDS` |
 
 Claude Code runs the statusLine and the hook in separate processes, so the statusLine writes the

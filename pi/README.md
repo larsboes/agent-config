@@ -5,9 +5,9 @@
 
 | Extension | What it does |
 |---|---|
-| `secrets-guard.ts` | Blocks reads of secret files and asks before a command that is hard to undo, with the rules in [`guard/`](../guard). Adds `vault_exec`, which runs a command with named variables from an env file and removes their values from the output, and `vault_keys`, which lists the names in an env file. It is an accident guard, not a sandbox. |
+| `command-guard.ts` | Blocks reads of secret files and asks before a command that is hard to undo, with the rules in [`guard/`](../guard). Adds `env_exec`, which runs a command with named variables from an env file and removes their values from the output, and `env_keys`, which lists the names in an env file. It is an accident guard, not a sandbox. |
 | `persist-check.ts` | Runs the [persist check](../persist-check/README.md) near a context or quota limit |
-| `usage-footer.ts` | Shows the signed-in ChatGPT account and its usage limits while an OpenAI model is active. `/usage` refreshes. `/usage reset` uses one limit reset after a confirmation and cannot be undone. |
+| `chatgpt-usage.ts` | Shows the signed-in ChatGPT account and its usage limits while an OpenAI model is active. `/usage` refreshes. `/usage reset` uses one limit reset after a confirmation and cannot be undone. |
 | `review.ts` | `/review [uncommitted \| branch <base> \| commit <sha>] [-- focus]` reviews a change in a fresh branch of the session. `/end-review` returns with the findings. |
 | `lint-edit.ts` | Lints a file after Pi edits it and adds the findings to the tool result |
 | `rex-status.ts` | Reports Pi's state to the [Rex](https://www.superlogical.com/rex) terminal, prompt and answer previews included, and records the session for a resume action. Does nothing outside Rex. |
@@ -20,7 +20,7 @@ Two extensions are not linked:
   driver loads it with `pi -e`.
 - [`rex-handoff`](rex-handoff/README.md) adds structured control of a handoff worker. Load it with `pi -e`.
 
-`usage-footer.ts` calls undocumented ChatGPT endpoints with Pi's `OpenAI Codex (legacy)` login.
+`chatgpt-usage.ts` calls undocumented ChatGPT endpoints with Pi's `OpenAI Codex (legacy)` login.
 Sign in to that provider and to `openai` with the same account. Otherwise the footer shows
 "account mismatch".
 

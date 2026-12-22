@@ -1,4 +1,4 @@
-"""sessions against fake Pi and Claude Code logs and a throwaway git repository."""
+"""agent-sessions against fake Pi and Claude Code logs and a throwaway git repository."""
 
 import importlib.machinery
 import importlib.util
@@ -9,8 +9,10 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-loader = importlib.machinery.SourceFileLoader("sessions_tool", str(HERE / "sessions"))
-spec = importlib.util.spec_from_loader("sessions_tool", loader)
+loader = importlib.machinery.SourceFileLoader(
+    "agent_sessions", str(HERE / "agent-sessions")
+)
+spec = importlib.util.spec_from_loader("agent_sessions", loader)
 tool = importlib.util.module_from_spec(spec)
 loader.exec_module(tool)
 

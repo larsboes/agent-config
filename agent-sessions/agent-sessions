@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Show which agent sessions work in which repository and which files each one changed.
 
-  sessions [--minutes N] [--json] [PATH]
+  agent-sessions [--minutes N] [--json] [PATH]
 
 A session counts when its log changed in the last N minutes (default 120). For each
 repository it lists those sessions (live when an agent process runs in that folder), the

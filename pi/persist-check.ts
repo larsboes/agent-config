@@ -2,10 +2,10 @@
 // and to update the docs when files changed but no doc did. At the first run of a session it
 // shows the agent the project's open docs notes.
 // Thresholds, once-per-threshold state and the messages belong to ../persist-check/.
-// Quota comes from usage-footer's snapshots, so only ChatGPT subscription models report it.
+// Quota comes from chatgpt-usage's snapshots, so only ChatGPT subscription models report it.
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { USAGE_EVENT, type UsageSnapshot } from "./usage-footer.ts";
+import { USAGE_EVENT, type UsageSnapshot } from "./chatgpt-usage.ts";
 
 const SCRIPT = fileURLToPath(new URL("../persist-check/persist-check", import.meta.url));
 const TIMEOUT_MS = 5_000;
@@ -30,7 +30,7 @@ export function readings(contextPercent: number | null | undefined, quota: Usage
 export default function (pi: ExtensionAPI) {
   let quota: UsageSnapshot | undefined;
   pi.events.on(USAGE_EVENT, (snapshot) => {
-    quota = snapshot as UsageSnapshot; // usage-footer is the only sender on this channel.
+    quota = snapshot as UsageSnapshot; // chatgpt-usage is the only sender on this channel.
   });
 
   const run = (command: "start" | "check", input: object) =>

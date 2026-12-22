@@ -55,7 +55,7 @@ To uninstall, delete the links, the hook entries and the generated prompts.
 [`guard/`](guard) holds one set of rules for all three agents. They block a command that reads a
 secret file or prints secret variables. They ask you first about a command that is hard to undo,
 such as `git reset --hard` or `rm -r` outside build output. Claude Code and Antigravity call them as
-`PreToolUse` hooks. Pi uses them through [`secrets-guard.ts`](pi/README.md).
+`PreToolUse` hooks. Pi uses them through [`command-guard.ts`](pi/README.md).
 
 They catch accidents. They are not a sandbox. In Claude Code the hook covers only the Bash tool, so
 also add `permissions.deny` rules for the Read and Edit tools.
@@ -70,7 +70,7 @@ also add `permissions.deny` rules for the Read and Edit tools.
 |---|---|
 | [`persist-check`](persist-check/README.md) | Tells an agent to save its findings when the session nears a context or quota limit. Shows it the project's open `docs/` notes at session start. |
 | [`lint-edit`](lint-edit/lint-edit) | Lints one file right after an agent edits it. Wired for Claude Code and Pi. A linter that is not installed is skipped. |
-| [`sessions`](sessions/sessions) | Lists the agent sessions active in a repository and the uncommitted files each one edited |
+| [`agent-sessions`](agent-sessions/agent-sessions) | Lists the agent sessions active in a repository and the uncommitted files each one edited |
 | [`council`](council/council) | Puts one decision to a model from each of Anthropic, OpenAI and Google, through the `claude`, `pi` and `agy` command lines. Your question goes to all three. |
 | [`contain`](contain/README.md) | Runs an agent in a macOS sandbox with a network allowlist |
 | [`session-review`](session-review/session-review) | Reads your session logs and reports unused skills, corrections and repeated phrases. The output quotes your messages, so do not commit it. |

@@ -1,5 +1,5 @@
 /**
- * Secrets Guard — pi agent extension
+ * Command Guard — pi agent extension
  *
  * Prevents the agent from reading secrets files (.env, .secrets, *credentials*),
  * Bitwarden items, and other sensitive material. Blocks at the tool-call boundary
@@ -24,7 +24,7 @@
  *
  * == Damage control ==
  *
- *   bash and vault_exec — a command that is hard to undo (../guard/destructive-rules.ts) runs only
+ *   bash and env_exec — a command that is hard to undo (../guard/destructive-rules.ts) runs only
  *           after the owner confirms it in a dialog. Without a UI it is blocked.
  *
  * == What is allowed ==
@@ -34,13 +34,13 @@
  *         — bw encode, bw generate
  *         — export VAR=…
  *
- * == Custom tool: vault_exec ==
+ * == Custom tool: env_exec ==
  *
  *   A registered tool that runs a command with an env file sourced, captures
  *   stdout/stderr, and strips env-file values from the output before the LLM
  *   sees it. Use when you need to call an API that needs a credential:
  *
- *     vault_exec({cmd: "client status", env_file: ".env", keys: ["CLIENT_TOKEN"]})
+ *     env_exec({cmd: "client status", env_file: ".env", keys: ["CLIENT_TOKEN"]})
  *
  *   The secret values are never part of the tool-call input the LLM constructs
  *   and never appear in the output — the extension resolves them directly.
@@ -121,7 +121,7 @@ export default function (pi: ExtensionAPI) {
   registerGuard(pi, { project: false });
 }
 
-/** `project` is for a shared or restricted account: the guards without the vault tools and command. */
+/** `project` is for a shared or restricted account: the guards without the env tools and the vault command. */
 export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean }) {
   const hardenSessionFile = (ctx: ExtensionContext): void => {
     const sessionFile = ctx.sessionManager.getSessionFile();
@@ -131,7 +131,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
       chmodSync(sessionFile, 0o600);
     } catch (error) {
       ctx.ui?.notify?.(
-        `[secrets-guard] could not set session file permissions to 600: ${String(error)}`,
+        `[command-guard] could not set session file permissions to 600: ${String(error)}`,
         "warning",
       );
     }
@@ -156,7 +156,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
     )) {
       return { block: true, reason: "Keep Pi login and session data outside project tools." };
     }
-    const path = ["vault_keys", "vault_exec"].includes(event.toolName) ? input.env_file : input.path;
+    const path = ["env_keys", "env_exec"].includes(event.toolName) ? input.env_file : input.path;
     if (typeof path === "string" && gatedPath(path, ctx.cwd)) {
       return { block: true, reason: "guard.json protects this path." };
     }
@@ -164,12 +164,12 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
       const path = event.input.path as string;
       if (isSecretToolPath(path, ctx.cwd)) {
         ctx.ui?.notify?.(
-          `[secrets-guard] blocked read of ${path} — use vault_exec for commands needing credentials`,
+          `[command-guard] blocked read of ${path} — use env_exec for commands needing credentials`,
           "warning",
         );
         return {
           block: true,
-          reason: `secrets-guard: reading ${path} would expose secrets (${matchReason(path)}). Use vault_exec with a scoped list of keys instead.`,
+          reason: `command-guard: reading ${path} would expose secrets (${matchReason(path)}). Use env_exec with a scoped list of keys instead.`,
         };
       }
     }
@@ -179,7 +179,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
       if (isSecretToolPath(path, ctx.cwd)) {
         return {
           block: true,
-          reason: `secrets-guard: ${event.toolName} on ${path} is blocked — secret files cannot be mutated through model tools.`,
+          reason: `command-guard: ${event.toolName} on ${path} is blocked — secret files cannot be mutated through model tools.`,
         };
       }
     }
@@ -190,7 +190,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
       if (p && isSecretToolPath(p, ctx.cwd)) {
         return {
           block: true,
-          reason: `secrets-guard: ${event.toolName} on ${p} could expose secrets ${matchReason(p)}. Use vault_keys to list env-file variable names without values.`,
+          reason: `command-guard: ${event.toolName} on ${p} could expose secrets ${matchReason(p)}. Use env_keys to list env-file variable names without values.`,
         };
       }
       // A pattern/glob that targets secret files (e.g. find -name '*.env')
@@ -198,12 +198,12 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
       if (needle.trim() && SECRET_FILE_PATTERNS.some((rx) => rx.test(needle))) {
         return {
           block: true,
-          reason: `secrets-guard: ${event.toolName} pattern/glob targets secret files (${needle.trim()}).`,
+          reason: `command-guard: ${event.toolName} pattern/glob targets secret files (${needle.trim()}).`,
         };
       }
     }
 
-    if (event.toolName === "bash" || event.toolName === "vault_exec") {
+    if (event.toolName === "bash" || event.toolName === "env_exec") {
       const command = event.toolName === "bash" ? input.command : input.cmd;
       if (typeof command !== "string") return { block: true, reason: "Missing shell command." };
       const denial = vaultDenial(command, ctx.cwd);
@@ -211,12 +211,12 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
       const check = isSecretReadCommand(command);
       if (check.blocked) {
         ctx.ui?.notify?.(
-          `[secrets-guard] blocked ${event.toolName} command that would read secrets`,
+          `[command-guard] blocked ${event.toolName} command that would read secrets`,
           "warning",
         );
         return {
           block: true,
-          reason: `secrets-guard: blocked — ${check.reason}. Use a scoped environment, not a command that reads secrets.`,
+          reason: `command-guard: blocked — ${check.reason}. Use a scoped environment, not a command that reads secrets.`,
         };
       }
       const risk = destructiveReason(command);
@@ -255,11 +255,11 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
 
   if (project) return;
 
-  // ── Register vault_exec tool ──────────────────────────────────────────
+  // ── Register env_exec tool ──────────────────────────────────────────
 
   pi.registerTool({
-    name: "vault_exec",
-    label: "Vault Exec",
+    name: "env_exec",
+    label: "Env Exec",
     description:
       "Run a shell command with a minimal environment. When env_file is supplied, keys is required and only those variables plus PATH and HOME are exposed. The extension reads the file directly, and strips exposed values from output. Use for API calls or commands that need credentials from .env / .secrets files.",
 
@@ -288,7 +288,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       // execSync cannot be interrupted, so a call that is already cancelled is
       // refused up front rather than pretending the signal is honoured mid-command.
-      if (signal?.aborted) throw new Error("vault_exec: cancelled before the command started");
+      if (signal?.aborted) throw new Error("env_exec: cancelled before the command started");
 
       /**
        * Every value this call put into the child environment.
@@ -311,7 +311,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
       try {
         const wanted = params.keys && params.keys.length > 0 ? [...new Set(params.keys)] : [];
         if (params.env_file && wanted.length === 0) {
-          throw new Error("vault_exec: keys is required when env_file is supplied");
+          throw new Error("env_exec: keys is required when env_file is supplied");
         }
 
         const env: NodeJS.ProcessEnv = {
@@ -324,7 +324,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
         if (absent.length > 0) {
           const sourceName = params.env_file ?? "the Pi process environment";
           throw new Error(
-            `vault_exec: ${absent.join(", ")} not present in ${sourceName}` +
+            `env_exec: ${absent.join(", ")} not present in ${sourceName}` +
               (present.length > 0 ? ` (found: ${present.join(", ")})` : ""),
           );
         }
@@ -338,7 +338,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
 
         if (params.env_file) {
           ctx.ui?.notify?.(
-            `[vault_exec] sourced ${params.env_file} (${present.length} scoped var${present.length === 1 ? "" : "s"})`,
+            `[env_exec] sourced ${params.env_file} (${present.length} scoped var${present.length === 1 ? "" : "s"})`,
             "info",
           );
         }
@@ -384,11 +384,11 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
     },
   });
 
-  // ── Register vault_read tool (safe read of env files — shows keys, not values) ──
+  // ── Register env_keys tool (safe read of env files — shows keys, not values) ──
 
   pi.registerTool({
-    name: "vault_keys",
-    label: "Vault Keys",
+    name: "env_keys",
+    label: "Env Keys",
     description:
       "List the variable names (not values) from an env file. Use this to discover what secrets are available without exposing their values.",
 

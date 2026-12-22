@@ -38,10 +38,10 @@ export function decide(event: { toolCall?: { name?: string; args?: unknown }; cw
     const denial = vaultDenial(command, cwd);
     if (denial) return deny(denial);
     const check = isSecretReadCommand(command);
-    if (check.blocked) return deny(`secrets-guard: ${check.reason}`);
+    if (check.blocked) return deny(`command-guard: ${check.reason}`);
   }
   const hit = strings(args, PATH_KEY).find((s) => gatedPath(s, cwd) || isSecretToolPath(s, cwd));
-  if (hit) return deny(`secrets-guard: ${tool} on ${hit} could expose a secret file.`);
+  if (hit) return deny(`command-guard: ${tool} on ${hit} could expose a secret file.`);
   for (const command of strings(args, COMMAND_KEY)) {
     const risk = destructiveReason(command);
     if (risk) return { decision: "force_ask", reason: `damage-control: ${risk}.` };
@@ -58,7 +58,7 @@ if (import.meta.main) {
   try {
     result = decide(JSON.parse(await Bun.stdin.text()));
   } catch (error) {
-    result = deny(`secrets-guard: could not check this call (${String(error)}).`);
+    result = deny(`command-guard: could not check this call (${String(error)}).`);
   }
   console.log(JSON.stringify(result));
 }
