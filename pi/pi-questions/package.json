@@ -4,7 +4,11 @@
   "private": true,
   "description": "Ask, quiz and narrow: interactive question widgets for the Pi coding agent.",
   "type": "module",
-  "keywords": ["pi-package", "pi", "pi-extension"],
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-extension"
+  ],
   "license": "MIT",
   "author": "Lars Boes",
   "repository": {
@@ -12,9 +16,17 @@
     "url": "git+https://github.com/larsboes/agent-config.git",
     "directory": "pi/pi-questions"
   },
-  "files": ["index.ts", "src", "README.md", "CHANGELOG.md", "LICENSE"],
+  "files": [
+    "index.ts",
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "pi": {
-    "extensions": ["./index.ts"]
+    "extensions": [
+      "./index.ts"
+    ]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -34,5 +46,8 @@
     "@types/node": "26.6.12",
     "typebox": "1.4.10",
     "typescript": "7.1.2"
+  },
+  "overrides": {
+    "minimatch": "11.0.10"
   }
 }
