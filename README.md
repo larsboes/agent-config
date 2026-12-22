@@ -2,7 +2,7 @@
 
 A user-level setup for three coding agents: [Pi](https://pi.dev) first, then Claude Code and
 Antigravity (`agy`). It holds Pi extensions, command guards, session tools, skills and a generator
-for one shared prompt. An installer links them into your home folder.
+for one shared prompt. An installer deploys them as real files into your home folder.
 
 It is written for macOS. `contain` and `night-queue` run only there. The rest is untested on Linux.
 
@@ -10,7 +10,7 @@ It is written for macOS. `contain` and `night-queue` run only there. The rest is
 
 You need Git, Python 3, [Bun](https://bun.sh) and Node with npm.
 
-1. Clone the repository to any folder. The installer creates links to it, so keep it there.
+1. Clone the repository to any folder. The installer deploys copies to `~/.local/lib/agent-config`, so the clone can move afterwards; re-run `./install` after `git pull` to update deployed files.
 2. Fetch the two parts that need a download, from the root of the clone:
 
    ```sh
@@ -32,27 +32,29 @@ You need Git, Python 3, [Bun](https://bun.sh) and Node with npm.
 
 | Kind | Where it goes |
 |---|---|
-| Commands | Links in `~/.local/bin` |
-| Pi extensions | Links in `~/.pi/agent/extensions` |
-| Skills | Links in `~/.claude/skills` for Claude Code, and in `~/.agents/skills` for Pi and Antigravity |
+| Deployed repo | Real copy in `~/.local/lib/agent-config/repo` (and overlay copies in `overlay/`) |
+| Commands | Executable shims in `~/.local/bin` pointing into `~/.local/lib/agent-config` |
+| Pi extensions | Extension paths in `~/.pi/agent/settings.json` (`extensions`) pointing into `~/.local/lib/agent-config` |
+| Skills | Real copied folders in `~/.claude/skills` for Claude Code, and in `~/.agents/skills` for Pi and Antigravity |
 | Hooks | Entries in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
 | Prompts | `~/.claude/CLAUDE.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md` |
 
-The installer never replaces a file, link, prompt or status line that it did not create. It lists
-every conflict and changes nothing. Move your file away, or name the entry under `skip` in the
-overlay's `install.json`. For a prompt you wrote yourself, `prompt/prompt apply` keeps a dated
-backup and replaces it.
+The installer never replaces a file, folder, link, prompt or status line that it did not create, or
+that you edited after the install. It lists every conflict and changes nothing. Move your file away,
+or name the entry under `skip` in the overlay's `install.json`. For a prompt you wrote yourself,
+`prompt/prompt apply` keeps a dated backup and replaces it.
 
-When you remove an entry from `install.json` or name it under `skip`, the next install removes its link
-or hook. The installer keeps a record of what it put in place in
-`~/.local/state/agent-config/installed.json`. It never removes a link or hook that is not in that record
-or that you edited, except a link that points into this repository. It does not remove prompts.
-`./check` reports what the next install would remove.
+When you remove an entry from `install.json` or name it under `skip`, the next install removes its copy,
+shim, extension path or hook. The installer keeps a record of hashes and entries it put in place in
+`~/.local/state/agent-config/installed.json`. It never removes a file, folder or hook that is not in
+that record or that you edited, except legacy symlinks into this repository. It does not remove prompts.
+`./check` reports what the next install would update or remove.
 
 Before its first change to an agent's JSON file, the installer saves a copy with the suffix
-`.before-agent-config`. After you move the clone, delete the old links and hook entries, then install again.
+`.before-agent-config`.
 
-To uninstall, delete the links, the hook entries, the generated prompts and that record.
+To uninstall, delete `~/.local/lib/agent-config`, the command shims, copied skills, extension paths,
+hook entries, generated prompts and that record.
 
 ## What each piece does
 
@@ -91,6 +93,8 @@ also add `permissions.deny` rules for the Read and Edit tools.
 | [`first-principles`](skills/first-principles/SKILL.md) | Separate real constraints from inherited ones |
 | [`modern-web-guidance`](skills/modern-web-guidance/SKILL.md) | Read local guides on current HTML, CSS and JavaScript |
 | [`pi-handoff`](skills/pi-handoff/SKILL.md) | Run a Pi worker or reviewer in a visible pane of the Rex terminal |
+| [`red-team`](skills/red-team/SKILL.md) | Stress-test a proposal, architecture, compliance argument, or sensitive email before committing or sending |
+| [`root-cause`](skills/root-cause/SKILL.md) | Investigate an observed failure, regression, or recurring incident |
 | [`controlled-english`](skills/controlled-english/SKILL.md) | Rewrite instructions so that an agent cannot misread them |
 | [`human-writing`](skills/human-writing/SKILL.md) | Draft and revise prose for people |
 | [`knowledge-structure`](skills/knowledge-structure/SKILL.md) | Decide where a fact goes, and how to link and cite it |

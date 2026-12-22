@@ -1,0 +1,4 @@
+{
+  "~/Developer/confidential": "my-internal-provider/my-model",
+  "~/Developer/open-source": "anthropic/claude-sonnet-4"
+}

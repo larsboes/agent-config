@@ -6,6 +6,9 @@
 | Extension | What it does |
 |---|---|
 | `command-guard.ts` | Blocks reads of secret files and asks before a command that is hard to undo, with the rules in [`guard/`](../guard). Adds `env_exec`, which runs a command with named variables from an env file and removes their values from the output, and `env_keys`, which lists the names in an env file. It is an accident guard, not a sandbox. |
+| `folder-gate.ts` | Restricts configured folders to allowed providers, locks sessions that touch them, masks them in `bash` via `bwrap` on Linux/WSL, and asks before configured commands (`~/.pi/agent/folder-gate.json` or private overlay; no-ops if absent). See [`example/folder-gate.json`](../example/folder-gate.json). |
+| `folder-models.ts` | Switches fresh sessions to per-folder default models from `~/.pi/agent/folder-models.json` (or private overlay). `/folder-model [set \| remove]` manages rules. See [`example/folder-models.json`](../example/folder-models.json). |
+| `subagent.ts` | Delegates one task or parallel tasks to isolated Pi subagents defined in `~/.pi/agent/agents/*.md` or `.pi/agents/*.md`, inheriting `folder-gate` provider locks. `/agents` lists available subagents. |
 | `persist-check.ts` | Runs the [persist check](../persist-check/README.md) near a context or quota limit |
 | `chatgpt-usage.ts` | Shows the signed-in ChatGPT account and its usage limits while an OpenAI model is active. `/usage` refreshes. `/usage reset` uses one limit reset after a confirmation and cannot be undone. |
 | `review.ts` | `/review [uncommitted \| branch <base> \| commit <sha>] [-- focus]` reviews a change in a fresh branch of the session. `/end-review` returns with the findings. |

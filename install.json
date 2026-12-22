@@ -10,6 +10,9 @@
     "pi/persist-check.ts",
     "pi/rex-status.ts",
     "pi/command-guard.ts",
+    "pi/folder-gate.ts",
+    "pi/folder-models.ts",
+    "pi/subagent.ts",
     "pi/chatgpt-usage.ts",
     "pi/review.ts",
     "pi/lint-edit.ts",
@@ -25,6 +28,8 @@
     "skills/knowledge-structure",
     "skills/modern-web-guidance",
     "skills/pi-handoff",
+    "skills/red-team",
+    "skills/root-cause",
     "skills/ui-ux-design",
     "skills/wrap-up"
   ],

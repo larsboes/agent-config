@@ -19,7 +19,7 @@ def files(folder):
     return {
         str(p.relative_to(folder)): os.readlink(p)
         if p.is_symlink()
-        else p.read_text()
+        else p.read_bytes()
         if p.is_file()
         else None
         for p in folder.rglob("*")
@@ -67,29 +67,60 @@ class Install(unittest.TestCase):
         self.assertIn(text, result.stderr)
         self.assertEqual(files(self.home), before)
 
+    def deploy_repo(self):
+        return self.home / ".local/lib/agent-config/repo"
+
     def test_dry_run_changes_nothing(self):
-        self.assertIn("would link", self.install("--dry-run"))
+        out = self.install("--dry-run")
+        self.assertIn("would copy", out)
+        self.assertIn("would install shim", out)
         self.assertEqual(files(self.home), {})
 
     def test_install_then_check_then_install_again(self):
         self.assertEqual(self.run_tool("check").returncode, 1)
         self.install()
-        for link, source in {
-            ".local/bin/council": "council/council",
-            ".pi/agent/extensions/review.ts": "pi/review.ts",
-            ".pi/agent/extensions/pi-questions": "pi/pi-questions",
-            ".claude/skills/wrap-up": "skills/wrap-up",
-            ".agents/skills/wrap-up": "skills/wrap-up",
-        }.items():
-            self.assertEqual((self.home / link).resolve(), ROOT / source)
+        # Deployed repo copy, shims and skills are real files/folders — no symlinks.
+        deploy = self.deploy_repo()
+        self.assertTrue((deploy / "pi/command-guard.ts").is_file())
+        self.assertTrue((deploy / "guard/secret-rules.ts").is_file())
+        self.assertFalse(deploy.is_symlink())
+
+        shim = self.home / ".local/bin/council"
+        self.assertTrue(shim.is_file() and not shim.is_symlink())
+        self.assertIn(str(deploy / "council/council"), shim.read_text())
+        self.assertTrue(os.access(shim, os.X_OK))
+
+        for skill_dir in (".claude/skills/wrap-up", ".agents/skills/wrap-up"):
+            path = self.home / skill_dir
+            self.assertTrue(path.is_dir() and not path.is_symlink())
+            self.assertEqual(
+                (path / "SKILL.md").read_text(),
+                (ROOT / "skills/wrap-up/SKILL.md").read_text(),
+            )
+
+        pi_settings = json.loads((self.home / ".pi/agent/settings.json").read_text())
+        self.assertIn(str(deploy / "pi/review.ts"), pi_settings["extensions"])
+        self.assertIn(str(deploy / "pi/pi-questions"), pi_settings["extensions"])
+
         settings = json.loads((self.home / ".claude/settings.json").read_text())
         self.assertEqual(
             set(settings["hooks"]),
             {"SessionStart", "Stop", "PreToolUse", "PostToolUse"},
         )
+        self.assertIn(str(deploy), settings["statusLine"]["command"])
         self.assertNotIn("{", settings["statusLine"]["command"])
         for prompt in (".claude/CLAUDE.md", ".pi/agent/AGENTS.md", ".gemini/GEMINI.md"):
             self.assertIn("# Global instructions", (self.home / prompt).read_text())
+
+        # Deployed command shim works directly.
+        help_run = subprocess.run(
+            [str(self.home / ".local/bin/agent-sessions"), "--help"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(help_run.returncode, 0, help_run.stderr)
+
         check = self.run_tool("check", "--json")
         self.assertEqual(check.returncode, 0, check.stdout)
         self.assertTrue(all(row["ok"] for row in json.loads(check.stdout)))
@@ -99,7 +130,8 @@ class Install(unittest.TestCase):
 
     def test_one_agent_leaves_the_others_alone(self):
         self.install("claude")
-        self.assertTrue((self.home / ".claude/skills/council").is_symlink())
+        skill = self.home / ".claude/skills/council"
+        self.assertTrue(skill.is_dir() and not skill.is_symlink())
         self.assertFalse((self.home / ".pi").exists())
         self.assertFalse((self.home / ".gemini").exists())
         self.assertFalse((self.home / ".agents").exists())
@@ -122,13 +154,33 @@ class Install(unittest.TestCase):
         backup = path.with_name("settings.json.before-agent-config")
         self.assertEqual(json.loads(backup.read_text()), mine)
 
+    def test_keeps_other_pi_extensions_in_settings(self):
+        path = self.home / ".pi/agent/settings.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"defaultModel": "x", "extensions": ["/mine/ext.ts"]}))
+        self.install("pi")
+        settings = json.loads(path.read_text())
+        self.assertEqual(settings["defaultModel"], "x")
+        self.assertEqual(settings["extensions"][0], "/mine/ext.ts")
+        self.assertIn(str(self.deploy_repo() / "pi/review.ts"), settings["extensions"])
+
     def test_refuses_files_and_links_it_did_not_create(self):
         skills = self.home / ".claude/skills"
         (skills / "council").mkdir(parents=True)
-        self.refuse("exists and is not a link", "claude")
+        self.refuse("was not installed by this repository", "claude")
         (skills / "council").rmdir()
         (skills / "council").symlink_to(self.tmp)
         self.refuse(f"links to {self.tmp}", "claude")
+
+    def test_refuses_edited_copied_skill_or_shim(self):
+        self.install("claude")
+        skill_md = self.home / ".claude/skills/council/SKILL.md"
+        skill_md.write_text("local edit\n")
+        self.refuse("changed since the install", "claude")
+        skill_md.write_text((ROOT / "skills/council/SKILL.md").read_text())
+        shim = self.home / ".local/bin/council"
+        shim.write_text("#!/bin/sh\necho mine\n")
+        self.refuse("changed since the install", "claude")
 
     def test_refuses_a_hand_written_prompt(self):
         path = self.home / ".pi/agent/AGENTS.md"
@@ -180,32 +232,65 @@ class Install(unittest.TestCase):
     def test_overlay_adds_skips_and_private_links_it(self):
         shutil.rmtree(self.overlay)
         shutil.copytree(ROOT / "example", self.overlay)
+        # Also add an overlay command and extension to verify they deploy as copies.
+        ext = self.overlay / "pi/custom.ts"
+        ext.parent.mkdir(parents=True)
+        ext.write_text("export default function() {}\n")
+        cmd = self.overlay / "bin/custom-cmd"
+        cmd.parent.mkdir(parents=True)
+        cmd.write_text("#!/bin/sh\necho ok\n")
+        cmd.chmod(0o755)
         data = json.loads((self.overlay / "install.json").read_text())
-        self.write_overlay(**{**data, "skip": data["skip"] + SKIP + ["agy-prompt"]})
+        self.write_overlay(
+            **{
+                **data,
+                "commands": ["bin/custom-cmd"],
+                "extensions": ["pi/custom.ts"],
+                "skip": data["skip"] + SKIP + ["agy-prompt"],
+            }
+        )
         del self.env["AGENT_CONFIG_PRIVATE"]
         self.install("--private", str(self.overlay))
         self.assertEqual((self.home / ".config/agent-config").resolve(), self.overlay)
         skill = self.home / ".claude/skills/my-skill"
-        self.assertEqual(skill.resolve(), self.overlay / "skills/my-skill")
-        self.assertFalse((self.home / ".pi/agent/extensions/rex-status.ts").exists())
+        self.assertTrue(skill.is_dir() and not skill.is_symlink())
+        self.assertTrue((skill / "SKILL.md").is_file())
+        pi_settings = json.loads((self.home / ".pi/agent/settings.json").read_text())
+        self.assertNotIn(str(self.deploy_repo() / "pi/rex-status.ts"), pi_settings["extensions"])
+        deployed_ext = self.home / ".local/lib/agent-config/overlay/extensions/custom.ts"
+        self.assertTrue(deployed_ext.is_file() and not deployed_ext.is_symlink())
+        self.assertIn(str(deployed_ext), pi_settings["extensions"])
+        self.assertTrue((self.home / ".local/bin/custom-cmd").is_file())
         self.assertFalse((self.home / ".gemini/GEMINI.md").exists())
         self.assertIn("## About me", (self.home / ".claude/CLAUDE.md").read_text())
         self.assertEqual(self.run_tool("check").returncode, 0)
 
-    def test_removes_only_its_own_stale_links(self):
-        self.install("pi")
-        folder = self.home / ".pi/agent/extensions"
-        (folder / "old.ts").symlink_to(ROOT / "pi/old.ts")
-        (folder / "theirs.ts").symlink_to(self.tmp / "theirs.ts")
-        self.assertIn("old.ts", self.install("pi"))
-        self.assertFalse((folder / "old.ts").is_symlink())
-        self.assertTrue((folder / "theirs.ts").is_symlink())
+    def test_migrates_legacy_symlinks_and_removes_only_its_own_stale_links(self):
+        # Simulate an older symlink-based install alongside user-owned files/links.
+        ext_dir = self.home / ".pi/agent/extensions"
+        ext_dir.mkdir(parents=True)
+        (ext_dir / "old.ts").symlink_to(ROOT / "pi/old.ts")
+        (ext_dir / "theirs.ts").symlink_to(self.tmp / "theirs.ts")
+        (ext_dir / "local-ext").mkdir()
+        (ext_dir / "local-ext/index.ts").write_text("export default () => {};\n")
+        skills = self.home / ".agents/skills"
+        skills.mkdir(parents=True)
+        (skills / "council").symlink_to(ROOT / "skills/council")
+
+        out = self.install("pi")
+        self.assertIn("old.ts", out)
+        self.assertFalse((ext_dir / "old.ts").is_symlink())
+        self.assertTrue((ext_dir / "theirs.ts").is_symlink())
+        self.assertTrue((ext_dir / "local-ext/index.ts").is_file())
+        self.assertTrue((skills / "council").is_dir() and not (skills / "council").is_symlink())
 
     def settings(self):
         return json.loads((self.home / ".claude/settings.json").read_text())
 
     def overlay_skill(self, name):
-        (self.overlay / "skills" / name).mkdir(parents=True)
+        folder = self.overlay / "skills" / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(f"# {name}\n")
         return f"skills/{name}"
 
     def test_removes_hooks_that_the_manifest_no_longer_lists(self):
@@ -232,7 +317,6 @@ class Install(unittest.TestCase):
 
     def test_replaces_a_hook_whose_script_or_key_was_renamed(self):
         self.install("claude", "agy")
-        # Turn the installed state into one that an older version of the manifest wrote.
         record = self.home / ".local/state/agent-config/installed.json"
         hooks = self.home / ".gemini/config/hooks.json"
         for path in (record, self.home / ".claude/settings.json", hooks):
@@ -252,7 +336,9 @@ class Install(unittest.TestCase):
         guard = settings["hooks"]["PreToolUse"][0]
         guard["hooks"].append({"type": "command", "command": "mine"})
         by_hand = {
-            "hooks": [{"type": "command", "command": f"{ROOT}/persist-check/mine"}]
+            "hooks": [
+                {"type": "command", "command": f"{self.deploy_repo()}/persist-check/mine"}
+            ]
         }
         settings["hooks"]["Stop"].append(by_hand)
         path.write_text(json.dumps(settings))
@@ -261,34 +347,38 @@ class Install(unittest.TestCase):
         self.assertEqual(self.settings()["hooks"]["PreToolUse"], [guard])
         self.assertIn(by_hand, self.settings()["hooks"]["Stop"])
 
-    def test_removes_overlay_links_that_the_overlay_no_longer_lists(self):
+    def test_removes_overlay_copies_and_pi_extensions_when_dropped(self):
         skills = [self.overlay_skill("one"), self.overlay_skill("two")]
         self.write_overlay(skills=skills, skip=SKIP)
         self.install("claude", "pi")
         folder = self.home / ".claude/skills"
-        by_hand = self.overlay_skill("by-hand")
-        (folder / "by-hand").symlink_to(self.overlay / by_hand)
-        self.write_overlay(skills=skills[:1], skip=SKIP)
+        by_hand = folder / "by-hand"
+        by_hand.mkdir()
+        (by_hand / "SKILL.md").write_text("# mine\n")
+
+        self.write_overlay(skills=skills[:1], skip=[*SKIP, "review.ts"])
         check = self.run_tool("check", "claude")
         self.assertEqual(check.returncode, 1)
         self.assertIn(f"remove {folder}/two", check.stderr)
         self.install("claude")
-        self.assertFalse((folder / "two").is_symlink())
-        self.assertTrue((folder / "one").is_symlink())
-        self.assertTrue((folder / "by-hand").is_symlink())
-        self.assertTrue((self.home / ".agents/skills/two").is_symlink())
-        self.install("pi")
-        self.assertFalse((self.home / ".agents/skills/two").is_symlink())
+        self.assertFalse((folder / "two").exists())
+        self.assertTrue((folder / "one").is_dir())
+        self.assertTrue((by_hand / "SKILL.md").is_file())
+        self.assertTrue((self.home / ".agents/skills/two").is_dir())
 
-    def test_keeps_a_link_that_was_changed_after_the_install(self):
+        self.install("pi")
+        self.assertFalse((self.home / ".agents/skills/two").exists())
+        pi_settings = json.loads((self.home / ".pi/agent/settings.json").read_text())
+        self.assertNotIn(str(self.deploy_repo() / "pi/review.ts"), pi_settings["extensions"])
+
+    def test_keeps_a_copied_skill_that_was_edited_after_the_install(self):
         self.write_overlay(skills=[self.overlay_skill("one")], skip=SKIP)
         self.install("claude")
-        link = self.home / ".claude/skills/one"
-        link.unlink()
-        link.symlink_to(self.tmp)
+        skill_md = self.home / ".claude/skills/one/SKILL.md"
+        skill_md.write_text("# edited by user\n")
         self.write_overlay(skip=SKIP)
         self.install("claude")
-        self.assertEqual(link.resolve(), self.tmp)
+        self.assertEqual(skill_md.read_text(), "# edited by user\n")
 
     def test_learns_about_an_install_from_before_the_record(self):
         skill = self.overlay_skill("one")
@@ -299,7 +389,7 @@ class Install(unittest.TestCase):
         self.assertIn("nothing to do", self.install("claude"))
         self.write_overlay(skip=[*SKIP, "claude-guard"])
         self.install("claude")
-        self.assertFalse((self.home / ".claude/skills/one").is_symlink())
+        self.assertFalse((self.home / ".claude/skills/one").exists())
         self.assertNotIn("PreToolUse", self.settings()["hooks"])
 
     def test_a_missing_overlay_removes_nothing(self):

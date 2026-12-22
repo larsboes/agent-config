@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
-"""Link this repository's extensions, skills, commands, hooks and prompts into your home folder.
+"""Copy this repository's tools, extensions, skills, hooks and prompts into your home folder.
 
   ./install [--dry-run] [claude] [pi] [agy]    default: all three agents
   ./install --private DIR                      use DIR as the private overlay, then install
   ./check [--json] [claude] [pi] [agy]         report what is missing or different
 
+Everything is deployed as real files (no symlinks for installed commands, extensions or skills).
+The installer copies this repository to ~/.local/lib/agent-config/repo and points every hook,
+Pi extension path and command shim there, so the clone can move or go away after the install.
+Run ./install again after a git pull to update the deployed copies.
+
 install.json lists what is installed. The private overlay can add entries or skip some. The
 overlay is $AGENT_CONFIG_PRIVATE or ~/.config/agent-config, which --private links to DIR.
 
-The installer first makes the whole plan. If a file or link that it did not create is in the way,
-it reports every conflict, changes nothing and exits 1. It owns links into this repository,
-prompt files with its header, and the links and hook entries that RECORD lists. It removes an
-owned link or hook that the manifest no longer lists. Before the first change to an agent's JSON
-file it saves a copy next to it with the suffix BACKUP_SUFFIX.
+The installer first makes the whole plan. If a file or folder that it did not create, or that
+you edited after the install, is in the way, it reports every conflict, changes nothing and
+exits 1. It owns the deployed copies, command shims, extension paths, hook entries and legacy
+links that RECORD lists, and prompt files with its header. It removes an owned copy, shim,
+extension path or hook entry that the manifest no longer lists. Before the first change to an
+agent's JSON file it saves a copy next to it with the suffix BACKUP_SUFFIX.
 """
 
 import argparse
 import copy
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -30,6 +37,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 HOME = Path.home()
 DEFAULT_OVERLAY = HOME / ".config/agent-config"
+# The deployed copy of this repository (and any overlay commands/extensions). Hooks, Pi extension
+# paths and command shims point here, so the clone is only needed for the next ./install.
+DEPLOY = HOME / ".local/lib/agent-config"
+DEPLOY_REPO = DEPLOY / "repo"
+DEPLOY_OVERLAY = DEPLOY / "overlay"
 AGENTS = ("claude", "pi", "agy")
 COMMANDS = HOME / ".local/bin"
 EXTENSIONS = HOME / ".pi/agent/extensions"
@@ -39,13 +51,153 @@ SKILLS = {
     "pi": HOME / ".agents/skills",
     "agy": HOME / ".agents/skills",
 }
+PI_SETTINGS = "~/.pi/agent/settings.json"
 BACKUP_SUFFIX = ".before-agent-config"
-# What the installer put in place: {"links": {link: target}, "hooks": [{agent, file, path, entry}]}.
+# What the installer put in place:
+# {"copies": {path: {files|hash}}, "shims": {path: {hash}}, "settings": [...], "hooks": [...], "links": {...}}.
 RECORD = HOME / ".local/state/agent-config/installed.json"
+# History, caches and editor leftovers never reach the deployed copies.
+IGNORED = {".git", "__pycache__", ".ruff_cache", ".pytest_cache", ".DS_Store"}
 
 
 class Conflict(Exception):
     """Something the installer did not create, or a missing requirement, is in the way."""
+
+
+# ---------- files & copies ----------
+
+
+def digest_file(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def digest_text(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def ignored(relative):
+    return any(part in IGNORED for part in relative.parts) or relative.name.endswith(
+        ".pyc"
+    )
+
+
+def tree(folder):
+    """{relative path: sha256} of every regular file below folder."""
+    if not folder.is_dir():
+        return {}
+    return {
+        str(path.relative_to(folder)): digest_file(path)
+        for path in sorted(folder.rglob("*"))
+        if path.is_file() and not ignored(path.relative_to(folder))
+    }
+
+
+def owned_link(path, source, recorded_links):
+    """Whether an existing symlink at path was created by an earlier version of this installer."""
+    if not path.is_symlink():
+        return False
+    raw = os.readlink(path)
+    target = Path(os.path.normpath(path.parent / raw))
+    return (
+        target.is_relative_to(ROOT)
+        or (source is not None and path.resolve() == source.resolve())
+        or recorded_links.get(str(path)) == raw
+    )
+
+
+def copy_dir_step(target, source, recorded_entry, recorded_links):
+    """Make folder target an exact copy of source: (text, apply), or None when current."""
+    if not source.is_dir():
+        raise Conflict(f"missing source: {source}")
+    wanted = tree(source)
+    recorded_files = (recorded_entry or {}).get("files")
+    if target.is_symlink():
+        if not owned_link(target, source, recorded_links):
+            here = Path(os.path.normpath(target.parent / os.readlink(target)))
+            raise Conflict(f"{target} links to {here}")
+    elif target.exists():
+        if not target.is_dir():
+            raise Conflict(f"{target} exists and is not a folder")
+        have = tree(target)
+        if recorded_files is None and have != wanted:
+            raise Conflict(f"{target} exists and was not installed by this repository")
+    have = {} if target.is_symlink() or not target.exists() else tree(target)
+    write = [rel for rel, digest in wanted.items() if have.get(rel) != digest]
+    remove = [rel for rel in have if rel not in wanted]
+    if recorded_files is not None:
+        for rel in write:
+            if rel in have and have[rel] != recorded_files.get(rel):
+                raise Conflict(f"{target}/{rel} changed since the install")
+        for rel in remove:
+            if have[rel] != recorded_files.get(rel):
+                raise Conflict(f"{target}/{rel} is not in the repository")
+    if not (write or remove or target.is_symlink() or not target.is_dir()):
+        return None
+    text = (
+        f"copy {source} -> {target}"
+        if not target.is_dir() or target.is_symlink()
+        else f"update {target} from {source} ({len(write)} updated, {len(remove)} removed)"
+    )
+    return text, lambda: apply_copy_dir(target, source, write, remove)
+
+
+def apply_copy_dir(target, source, write, remove):
+    if target.is_symlink():
+        target.unlink()
+    target.mkdir(parents=True, exist_ok=True)
+    for rel in write:
+        destination = target / rel
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / rel, destination)
+    for rel in remove:
+        (target / rel).unlink()
+    prune(target)
+
+
+def copy_file_step(target, source, recorded_entry, recorded_links):
+    """Make file target a copy of source: (text, apply), or None when current."""
+    if not source.is_file():
+        raise Conflict(f"missing source: {source}")
+    wanted_hash = digest_file(source)
+    recorded_hash = (recorded_entry or {}).get("hash")
+    if target.is_symlink():
+        if not owned_link(target, source, recorded_links):
+            here = Path(os.path.normpath(target.parent / os.readlink(target)))
+            raise Conflict(f"{target} links to {here}")
+    elif target.exists():
+        if not target.is_file():
+            raise Conflict(f"{target} exists and is not a file")
+        current = digest_file(target)
+        if current == wanted_hash:
+            return None
+        if recorded_hash is None:
+            raise Conflict(f"{target} exists and was not installed by this repository")
+        if current != recorded_hash:
+            raise Conflict(f"{target} changed since the install")
+    return f"copy {source} -> {target}", lambda: apply_copy_file(target, source)
+
+
+def apply_copy_file(target, source):
+    if target.is_symlink():
+        target.unlink()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+
+
+def copy_item_step(target, source, recorded_entry, recorded_links):
+    """Copy either a regular file or a directory."""
+    if not source.exists():
+        raise Conflict(f"missing source: {source}")
+    if source.is_dir():
+        return copy_dir_step(target, source, recorded_entry, recorded_links)
+    return copy_file_step(target, source, recorded_entry, recorded_links)
+
+
+def prune(folder):
+    """Remove any empty folders below folder."""
+    for path in sorted(folder.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+        if path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
 
 
 # ---------- manifest ----------
@@ -74,47 +226,104 @@ def manifest(overlay):
     return data
 
 
-# ---------- links ----------
+def deployed_source(source, kind):
+    """Where source lives inside DEPLOY (repo copy for repo files, overlay copy for overlay files)."""
+    if source.is_relative_to(ROOT):
+        return DEPLOY_REPO / source.relative_to(ROOT)
+    return DEPLOY_OVERLAY / kind / source.name
 
 
-def link_change(link, source):
-    """What to do so that link points to source: None, "link" or "relink"."""
+# ---------- commands (shims) ----------
+
+
+def shim_text(source):
+    """Small POSIX shell wrapper that runs a command from its deployed copy."""
+    target = deployed_source(source, "commands")
+    return (
+        "#!/bin/sh\n"
+        f"# managed by agent-config ({source.name})\n"
+        f"exec {shlex.quote(str(target))} \"$@\"\n"
+    )
+
+
+def shim_step(target, source, recorded_entry, recorded_links):
+    """Put an executable shim at target: (text, apply), or None when current."""
     if not source.exists():
         raise Conflict(f"missing source: {source}")
-    if link.is_symlink():
-        if link.resolve() == source.resolve():
+    wanted = shim_text(source)
+    wanted_hash = digest_text(wanted)
+    if target.is_symlink():
+        if not owned_link(target, source, recorded_links):
+            here = Path(os.path.normpath(target.parent / os.readlink(target)))
+            raise Conflict(f"{target} links to {here}")
+    elif target.exists():
+        if not target.is_file():
+            raise Conflict(f"{target} exists and is not a file")
+        current = digest_file(target)
+        if current == wanted_hash:
             return None
-        target = Path(os.path.normpath(link.parent / os.readlink(link)))
-        if target.is_relative_to(ROOT):
-            return "relink"
-        raise Conflict(f"{link} links to {target}")
-    if link.exists():
-        raise Conflict(f"{link} exists and is not a link")
-    return "link"
+        recorded_hash = (recorded_entry or {}).get("hash")
+        if recorded_hash is None:
+            raise Conflict(f"{target} exists and was not installed by this repository")
+        if current != recorded_hash:
+            raise Conflict(f"{target} changed since the install")
+    return f"install shim {target} -> {deployed_source(source, 'commands')}", (
+        lambda: write_executable(target, wanted)
+    )
 
 
-def stale_links(folder, wanted, recorded):
-    """Our links that the manifest no longer lists: into this repository, or as recorded."""
-    if not folder.is_dir():
-        return []
+def write_executable(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        path.unlink()
+    path.write_text(text)
+    path.chmod(0o755)
+
+
+# ---------- settings (Pi extension paths) ----------
+
+
+def extension_paths(data):
+    """Deployed paths of every Pi extension in the manifest."""
+    return [str(deployed_source(path, "extensions")) for path in data["extensions"]]
+
+
+def settings_entries(data):
+    """Settings list entries that the installer manages."""
     return [
-        entry
-        for entry in sorted(folder.iterdir())
-        if entry.is_symlink()
-        and entry.name not in wanted
-        and (
-            Path(os.path.normpath(folder / os.readlink(entry))).is_relative_to(ROOT)
-            or recorded.get(str(entry)) == os.readlink(entry)
-        )
+        {
+            "agent": "pi",
+            "file": PI_SETTINGS,
+            "key": "extensions",
+            "values": extension_paths(data),
+        }
     ]
 
 
-def make_link(link, source):
-    if link_change(link, source) == "relink":
-        link.unlink()
-    if not link.is_symlink():
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(source)
+def settings_step(path, key, values, recorded):
+    """Sync our values into the list at key: (text, apply), or None when current."""
+    data = read_object(path)
+    current = data.get(key, [])
+    if not isinstance(current, list):
+        raise Conflict(f"{path} already sets {key}")
+    recorded_values = {piece["value"] for piece in recorded if piece["value"] in current}
+    removed = sorted(recorded_values - set(values))
+    kept = [value for value in current if value not in removed]
+    added = [value for value in values if value not in kept]
+    if not (added or removed):
+        return None
+    merged = copy.deepcopy(data)
+    next_list = kept + added
+    if next_list:
+        merged[key] = next_list
+    elif key in merged:
+        del merged[key]
+    parts = []
+    if removed:
+        parts.append(f"remove {len(removed)} stale {key} from {path}")
+    if added:
+        parts.append(f"add {len(added)} {key} to {path}")
+    return "; ".join(parts), lambda: write_settings(path, merged)
 
 
 # ---------- hooks ----------
@@ -131,7 +340,7 @@ def commands_in(value):
 
 
 def fill(value):
-    """Replace {repo} and {bun} in a hook entry with paths on this machine."""
+    """Replace {repo} and {bun} in a hook entry with deployed paths on this machine."""
     if isinstance(value, dict):
         return {k: fill(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -142,15 +351,15 @@ def fill(value):
             raise Conflict("bun is not on PATH; the guards need it")
         value = value.replace("{bun}", shlex.quote(bun))
     return (
-        value.replace("{repo}", shlex.quote(str(ROOT)))
+        value.replace("{repo}", shlex.quote(str(DEPLOY_REPO)))
         if isinstance(value, str)
         else value
     )
 
 
 def script_of(command):
-    """The part of one of our commands that starts at this repository's path."""
-    return command[command.index(shlex.quote(str(ROOT))) :]
+    """The part of one of our commands that starts at the deployed copy's path."""
+    return command[command.index(shlex.quote(str(DEPLOY_REPO))) :]
 
 
 def merge(current, add, where):
@@ -182,7 +391,7 @@ def merge_list(current, entries, where):
     for entry in entries:
         (command,) = commands_in(entry)
         script = script_of(command)
-        name = script.removeprefix(shlex.quote(str(ROOT)))
+        name = script.removeprefix(shlex.quote(str(DEPLOY_REPO)))
         same = [e for e in current if any(c.endswith(script) for c in commands_in(e))]
         if any(e.get("matcher") == entry.get("matcher") for e in same):
             continue
@@ -238,7 +447,9 @@ def remove_piece(data, piece):
 def identity(piece):
     """What makes two entries the same hook. The path of bun can differ between them."""
     (command,) = commands_in(piece["entry"])
-    script = script_of(command) if shlex.quote(str(ROOT)) in command else command
+    script = (
+        script_of(command) if shlex.quote(str(DEPLOY_REPO)) in command else command
+    )
     return piece["path"], piece["entry"].get("matcher"), script
 
 
@@ -304,53 +515,208 @@ def load_record():
     """RECORD. An unreadable one proves nothing, so it counts as empty."""
     try:
         data = json.loads(RECORD.read_text())
-        return {"links": dict(data["links"]), "hooks": list(data["hooks"])}
+        return {
+            "copies": dict(data.get("copies") or {}),
+            "shims": dict(data.get("shims") or {}),
+            "settings": list(data.get("settings") or []),
+            "hooks": list(data.get("hooks") or []),
+            "links": dict(data.get("links") or {}),
+        }
     except (OSError, ValueError, KeyError, TypeError):
-        return {"links": {}, "hooks": []}
+        return {"copies": {}, "shims": {}, "settings": [], "hooks": [], "links": {}}
+
+
+def copy_targets(agents, data):
+    """(agent, target path, source path) of every file or folder copy in the manifest."""
+    targets = [("deploy", DEPLOY_REPO, ROOT)]
+    for source in data["commands"]:
+        if not source.is_relative_to(ROOT):
+            targets.append(("commands", deployed_source(source, "commands"), source))
+    if "pi" in agents:
+        for source in data["extensions"]:
+            if not source.is_relative_to(ROOT):
+                targets.append(("pi", deployed_source(source, "extensions"), source))
+    done = set()
+    for agent in agents:
+        if SKILLS[agent] in done:
+            continue
+        done.add(SKILLS[agent])
+        targets += [
+            (agent, SKILLS[agent] / source.name, source) for source in data["skills"]
+        ]
+    return targets
+
+
+def copy_record_entry(source):
+    if source.is_dir():
+        return {"kind": "dir", "files": tree(source)}
+    return {"kind": "file", "hash": digest_file(source)}
+
+
+def copy_matches(target, entry):
+    if target.is_symlink() or not target.exists():
+        return False
+    if entry.get("kind") == "file" or "hash" in entry:
+        return target.is_file() and digest_file(target) == entry["hash"]
+    return target.is_dir() and tree(target) == entry.get("files")
 
 
 def save_record(agents, overlay):
     """Record what is in place exactly as the installer writes it, now or in an earlier run."""
     data, record = manifest(overlay), load_record()
-    links = record["links"] | {
-        str(folder / source.name): str(source)
-        for _, folder, sources in link_folders(agents, data)
-        for source in sources
+    copies = record["copies"] | {
+        str(target): copy_record_entry(source)
+        for _, target, source in copy_targets(agents, data)
+        if source.exists()
     }
-    hooks = record["hooks"]
+    shims = record["shims"] | {
+        str(COMMANDS / source.name): {"hash": digest_text(shim_text(source))}
+        for source in data["commands"]
+        if source.exists()
+    }
+    settings = list(record["settings"])
+    for entry in settings_entries(data):
+        if entry["agent"] not in agents:
+            continue
+        values = at(read_object(Path(entry["file"]).expanduser()), [entry["key"]]) or []
+        for value in entry["values"]:
+            piece = {
+                "agent": entry["agent"],
+                "file": entry["file"],
+                "key": entry["key"],
+                "value": value,
+            }
+            if value in values and piece not in settings:
+                settings.append(piece)
+    hooks = list(record["hooks"])
     for piece in wanted_pieces(h for h in data["hooks"] if h["agent"] in agents):
         if piece not in hooks:
             hooks.append(piece)
     new = {
-        "links": {
-            link: target
-            for link, target in sorted(links.items())
-            if os.path.islink(link) and os.readlink(link) == target
+        "copies": {
+            target: entry
+            for target, entry in sorted(copies.items())
+            if copy_matches(Path(target), entry)
         },
+        "shims": {
+            target: entry
+            for target, entry in sorted(shims.items())
+            if Path(target).is_file()
+            and not Path(target).is_symlink()
+            and digest_file(Path(target)) == entry["hash"]
+        },
+        "settings": [
+            piece
+            for piece in settings
+            if piece["value"]
+            in (at(read_object(Path(piece["file"]).expanduser()), [piece["key"]]) or [])
+        ],
         "hooks": [
             piece
             for piece in hooks
             if has_piece(read_object(Path(piece["file"]).expanduser()), piece)
         ],
     }
-    if new != load_record():
+    current_record = load_record()
+    if new != {key: current_record[key] for key in new} or current_record["links"]:
         write_json(RECORD, new)
 
 
-# ---------- plan ----------
+# ---------- stale cleanup ----------
 
 
-def link_folders(agents, data):
-    """(agent, folder, sources) of each folder that gets links."""
-    folders = [("commands", COMMANDS, data["commands"])]
+def stale_folders(agents, data):
+    """(agent, folder, names to keep) of each folder whose leftovers the installer removes."""
+    folders = [
+        ("commands", COMMANDS, {path.name for path in data["commands"]}),
+        (
+            "commands",
+            DEPLOY_OVERLAY / "commands",
+            {path.name for path in data["commands"] if not path.is_relative_to(ROOT)},
+        ),
+    ]
     if "pi" in agents:
-        folders.append(("pi", EXTENSIONS, data["extensions"]))
+        # Clean up any legacy symlinks from before copy deployment in ~/.pi/agent/extensions
+        # (never touches non-owned files or folders), plus dropped overlay extensions.
+        folders.append(("pi", EXTENSIONS, set()))
+        folders.append(
+            (
+                "pi",
+                DEPLOY_OVERLAY / "extensions",
+                {
+                    path.name
+                    for path in data["extensions"]
+                    if not path.is_relative_to(ROOT)
+                },
+            )
+        )
     done = set()
     for agent in agents:
         if SKILLS[agent] not in done:
             done.add(SKILLS[agent])
-            folders.append((agent, SKILLS[agent], data["skills"]))
+            folders.append((agent, SKILLS[agent], {path.name for path in data["skills"]}))
     return folders
+
+
+def stale_steps(folder, wanted, record):
+    """(text, apply) for each owned copy, shim or legacy link below folder no longer listed."""
+    if not folder.is_dir():
+        return []
+    steps = []
+    for entry in sorted(folder.iterdir()):
+        if entry.name in wanted:
+            continue
+        target = str(entry)
+        if entry.is_symlink():
+            if owned_link(entry, None, record["links"]):
+                steps.append((f"remove {entry} (not in install.json)", entry.unlink))
+        elif entry.is_dir():
+            rec = record["copies"].get(target)
+            if rec and copy_matches(entry, rec):
+                steps.append(
+                    (
+                        f"remove {entry} (not in install.json)",
+                        lambda e=entry: shutil.rmtree(e),
+                    )
+                )
+        elif entry.is_file():
+            shim_rec = record["shims"].get(target)
+            copy_rec = record["copies"].get(target)
+            if (shim_rec and digest_file(entry) == shim_rec["hash"]) or (
+                copy_rec and copy_matches(entry, copy_rec)
+            ):
+                steps.append((f"remove {entry} (not in install.json)", entry.unlink))
+    return steps
+
+
+# ---------- overlay link helper ----------
+
+
+def link_change(link, source):
+    """What to do so that link points to source: None, "link" or "relink"."""
+    if not source.exists():
+        raise Conflict(f"missing source: {source}")
+    if link.is_symlink():
+        if link.resolve() == source.resolve():
+            return None
+        target = Path(os.path.normpath(link.parent / os.readlink(link)))
+        if target.is_relative_to(ROOT):
+            return "relink"
+        raise Conflict(f"{link} links to {target}")
+    if link.exists():
+        raise Conflict(f"{link} exists and is not a link")
+    return "link"
+
+
+def make_link(link, source):
+    if link_change(link, source) == "relink":
+        link.unlink()
+    if not link.is_symlink():
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(source)
+
+
+# ---------- plan ----------
 
 
 def load_prompt():
@@ -378,20 +744,47 @@ def plan(agents, overlay):
             if change:
                 changes.append((agent, *change))
 
-    def link_step(folder, source):
-        link = folder / source.name
-        action = link_change(link, source)
-        return action and (
-            f"{action} {link} -> {source}",
-            lambda: make_link(link, source),
+    for agent, target, source in copy_targets(agents, data):
+        attempt(
+            agent,
+            lambda t=target, s=source: copy_item_step(
+                t, s, record["copies"].get(str(t)), record["links"]
+            ),
         )
 
-    for agent, folder, sources in link_folders(agents, data):
-        for source in sources:
-            attempt(agent, lambda f=folder, s=source: link_step(f, s))
-        for entry in stale_links(folder, {s.name for s in sources}, record["links"]):
-            changes.append(
-                (agent, f"remove {entry} (not in install.json)", entry.unlink)
+    for source in data["commands"]:
+        target = COMMANDS / source.name
+        attempt(
+            "commands",
+            lambda t=target, s=source: shim_step(
+                t, s, record["shims"].get(str(t)), record["links"]
+            ),
+        )
+
+    for agent, folder, wanted in stale_folders(agents, data):
+
+        def stale_step(folder=folder, wanted=wanted, agent=agent):
+            for text, apply in stale_steps(folder, wanted, record):
+                changes.append((agent, text, apply))
+            return None
+
+        attempt(agent, stale_step)
+
+    for entry in settings_entries(data):
+        if entry["agent"] in agents:
+            path = Path(entry["file"]).expanduser()
+            pieces_for_entry = [
+                p
+                for p in record["settings"]
+                if p["agent"] == entry["agent"]
+                and p["file"] == entry["file"]
+                and p["key"] == entry["key"]
+            ]
+            attempt(
+                entry["agent"],
+                lambda p=path, k=entry["key"], v=entry["values"], s=pieces_for_entry: (
+                    settings_step(p, k, v, s)
+                ),
             )
 
     files = {}
@@ -452,7 +845,7 @@ def check(agents, overlay, as_json):
     if str(COMMANDS) not in os.environ.get("PATH", "").split(os.pathsep):
         problems.append(("commands", f"{COMMANDS} is not on PATH"))
     rows = []
-    for name in ("setup", "commands", *agents):
+    for name in ("setup", "deploy", "commands", *agents):
         found = [text for agent, text in problems if agent == name]
         rows.append({"agent": name, "ok": not found, "problems": found})
     if as_json:
@@ -507,7 +900,7 @@ def main():
     if not overlay.is_dir() and (
         os.environ.get("AGENT_CONFIG_PRIVATE") or DEFAULT_OVERLAY.is_symlink()
     ):
-        # Without this, its links and hooks would count as no longer listed.
+        # Without this, its copies and hooks would count as no longer listed.
         sys.exit(f"install: the private overlay {overlay} is not a folder")
     if args.check:
         return check(agents, overlay, args.json)
