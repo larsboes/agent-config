@@ -14,8 +14,8 @@ Base commit: `4427fb2044adcd176ced091dc82ff787f3b039ff`
   the advanced tool is missing. Rate limits and other failures do not trigger the retry.
   [Test](test/exa-mcp-replies.test.mjs).
 - **Dependencies.** The [manifest](package.json) raises the minimum Undici version to 8.14.1 for its
-  [security fixes](https://github.com/nodejs/undici/releases/tag/v8.14.1) and updates defuddle, the
-  MCP SDK, TypeBox, TypeScript and the Pi packages used for tests.
+  [security fixes](https://github.com/nodejs/undici/releases/tag/v8.14.1), raises linkedom to 0.18.15 for
+  css-what 8.1.0, and updates defuddle, the MCP SDK, TypeBox, TypeScript and the Pi packages used for tests.
 - **Docs.** The README and changelog describe the consent change.
 - **Left out.** `.github/`, `banner.png` and `pi-web-fetch-demo.mp4`. `package.json` still names the
   two media files, so that updates merge cleanly.
