@@ -1,0 +1,90 @@
+{
+  "commands": [
+    "council/council",
+    "sessions/sessions",
+    "session-review/session-review",
+    "night-queue/night-queue",
+    "contain/contain"
+  ],
+  "extensions": [
+    "pi/persist-check.ts",
+    "pi/rex-status.ts",
+    "pi/secrets-guard.ts",
+    "pi/usage-footer.ts",
+    "pi/review.ts",
+    "pi/lint-edit.ts",
+    "pi/pi-questions",
+    "pi/pi-web-access"
+  ],
+  "skills": [
+    "skills/agent-browser",
+    "skills/council",
+    "skills/first-principles",
+    "skills/modern-web-guidance",
+    "skills/pi-handoff",
+    "skills/wrap-up"
+  ],
+  "prompts": ["claude", "pi", "agy"],
+  "hooks": [
+    {
+      "name": "claude-statusline",
+      "agent": "claude",
+      "file": "~/.claude/settings.json",
+      "add": {"statusLine": {"type": "command", "command": "{repo}/persist-check/persist-check claude-statusline"}}
+    },
+    {
+      "name": "claude-persist-check",
+      "agent": "claude",
+      "file": "~/.claude/settings.json",
+      "add": {"hooks": {
+        "SessionStart": [{"hooks": [{"type": "command", "command": "{repo}/persist-check/persist-check claude-start", "timeout": 10}]}],
+        "Stop": [{"hooks": [{"type": "command", "command": "{repo}/persist-check/persist-check claude-stop", "timeout": 10}]}]
+      }}
+    },
+    {
+      "name": "claude-guard",
+      "agent": "claude",
+      "file": "~/.claude/settings.json",
+      "add": {"hooks": {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "{bun} {repo}/guard/claude-hook.ts", "timeout": 10}]}]
+      }}
+    },
+    {
+      "name": "claude-lint-edit",
+      "agent": "claude",
+      "file": "~/.claude/settings.json",
+      "add": {"hooks": {
+        "PostToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "{repo}/lint-edit/lint-edit claude", "timeout": 60}]}]
+      }}
+    },
+    {
+      "name": "agy-persist-check",
+      "agent": "agy",
+      "file": "~/.gemini/config/hooks.json",
+      "add": {"persist-check": {
+        "SessionStart": [{"type": "command", "command": "{repo}/persist-check/persist-check agy-start", "timeout": 10}],
+        "Stop": [{"type": "command", "command": "{repo}/persist-check/persist-check agy-stop", "timeout": 30}]
+      }}
+    },
+    {
+      "name": "agy-guard",
+      "agent": "agy",
+      "file": "~/.gemini/config/hooks.json",
+      "add": {"secrets-guard": {
+        "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "{bun} {repo}/guard/agy-hook.ts", "timeout": 10}]}]
+      }}
+    }
+  ],
+  "setup": [
+    {
+      "name": "pi-web-access",
+      "needs": "pi/pi-web-access/node_modules",
+      "run": "npm ci --prefix pi/pi-web-access --omit=dev --ignore-scripts --no-audit --no-fund"
+    },
+    {
+      "name": "modern-web-guidance",
+      "needs": "skills/modern-web-guidance/guides/html/html.md",
+      "run": "bash skills/modern-web-guidance/install.sh"
+    }
+  ]
+}

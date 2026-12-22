@@ -1,0 +1,6 @@
+{
+  "commands": [],
+  "extensions": [],
+  "skills": ["skills/my-skill"],
+  "skip": ["rex-status.ts"]
+}

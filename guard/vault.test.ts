@@ -1,0 +1,64 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { decide as agy } from "./agy-hook.ts";
+import { decide as claude } from "./claude-hook.ts";
+import { gatedPath, loadVault, vaultDenial } from "./vault.ts";
+
+test("the vault gate works from nested sessions and through linked parents", () => {
+  const root = mkdtempSync(join(tmpdir(), "vault-guard-"));
+  const vault = { root, protected: ["notes/inbox/sealed", "private"] };
+  try {
+    const notes = join(root, "Notes");
+    mkdirSync(notes);
+    symlinkSync(notes, join(root, "alias"));
+    for (const path of ["Inbox/Sealed/new", "@Inbox/Sealed", "../alias/inbox/SEALED/new", "../Private",
+      pathToFileURL(join(notes, "Inbox/Sealed/file")).href]) {
+      expect(gatedPath(path, notes, vault), path).toBe(true);
+    }
+    expect(gatedPath("Inbox/Sealed-notes", notes, vault)).toBe(false);
+    expect(vaultDenial("ls Inbox/Sealed", notes, vault)).toBeTruthy();
+    expect(vaultDenial("ls Inbox/Sealed-notes", notes, vault)).toBeUndefined();
+    expect(vaultDenial("cat 'My Folder/Notes/Inbox/Sealed/a'", "/tmp", vault)).toBeTruthy();
+    expect(vaultDenial(`cat ${root}/Private/a`, "/tmp", vault)).toBeTruthy();
+    expect(vaultDenial("ls /private/tmp", "/tmp", vault)).toBeUndefined();
+    for (const command of ["rm -r build", "git clean -fd", "find . -delete"]) {
+      expect(vaultDenial(command, notes, vault), command).toBeTruthy();
+      expect(vaultDenial(command, root + "-other", vault), command).toBeUndefined();
+    }
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
+test("the rules come from guard.json in the private overlay, and a broken file blocks", () => {
+  const overlay = mkdtempSync(join(tmpdir(), "overlay-"));
+  const saved = process.env.AGENT_CONFIG_PRIVATE;
+  process.env.AGENT_CONFIG_PRIVATE = overlay;
+  try {
+    expect(loadVault()).toBeUndefined();
+    expect(gatedPath("/notes/Inbox/Sealed", "/tmp")).toBe(false);
+    writeFileSync(join(overlay, "guard.json"), '{"vault": "/notes", "protected": ["Inbox/Sealed/"]}');
+    expect(loadVault()).toEqual({ root: "/notes", protected: ["inbox/sealed"] });
+    expect(gatedPath("/notes/Inbox/Sealed/a", "/tmp")).toBe(true);
+    expect(claude({ tool_name: "Bash", tool_input: { command: "ls /notes/Inbox/Sealed" }, cwd: "/tmp" }))
+      .toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    expect(agy({ toolCall: { name: "view_file", args: { AbsolutePath: "/notes/Inbox/Sealed/a" } }, cwd: "/tmp" }))
+      .toMatchObject({ decision: "deny" });
+    for (const broken of ["{", '{"vault": 1}', '{"vault": "/notes", "protected": ["/"]}']) {
+      writeFileSync(join(overlay, "guard.json"), broken);
+      expect(() => gatedPath("/tmp/a", "/tmp")).toThrow();
+    }
+    const hook = Bun.spawnSync([process.execPath, join(import.meta.dir, "agy-hook.ts")], {
+      stdin: Buffer.from('{"toolCall": {"name": "view_file", "args": {"AbsolutePath": "/tmp/a"}}}'),
+      env: { ...process.env, AGENT_CONFIG_PRIVATE: overlay },
+    });
+    expect(JSON.parse(hook.stdout.toString())).toMatchObject({ decision: "deny" });
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_CONFIG_PRIVATE;
+    else process.env.AGENT_CONFIG_PRIVATE = saved;
+    rmSync(overlay, { recursive: true });
+  }
+});

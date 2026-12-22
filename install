@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""Link this repository's extensions, skills, commands, hooks and prompts into your home folder.
+
+  ./install [--dry-run] [claude] [pi] [agy]    default: all three agents
+  ./install --private DIR                      use DIR as the private overlay, then install
+  ./check [--json] [claude] [pi] [agy]         report what is missing or different
+
+install.json lists what is installed. The private overlay can add entries or skip some. The
+overlay is $AGENT_CONFIG_PRIVATE or ~/.config/agent-config, which --private links to DIR.
+
+The installer first makes the whole plan. If a file or link that it did not create is in the way,
+it reports every conflict, changes nothing and exits 1. It owns links into this repository,
+prompt files with its header, and the hook entries it adds. Before the first change to an agent's
+JSON file it saves a copy next to it with the suffix BACKUP_SUFFIX.
+"""
+
+import argparse
+import copy
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+HOME = Path.home()
+DEFAULT_OVERLAY = HOME / ".config/agent-config"
+AGENTS = ("claude", "pi", "agy")
+COMMANDS = HOME / ".local/bin"
+EXTENSIONS = HOME / ".pi/agent/extensions"
+# Pi and Antigravity both read ~/.agents/skills.
+SKILLS = {
+    "claude": HOME / ".claude/skills",
+    "pi": HOME / ".agents/skills",
+    "agy": HOME / ".agents/skills",
+}
+BACKUP_SUFFIX = ".before-agent-config"
+
+
+class Conflict(Exception):
+    """Something the installer did not create, or a missing requirement, is in the way."""
+
+
+# ---------- manifest ----------
+
+
+def manifest(overlay):
+    """install.json with the overlay's additions and without the entries it skips."""
+    data = json.loads((ROOT / "install.json").read_text())
+    for kind in ("commands", "extensions", "skills"):
+        data[kind] = [ROOT / path for path in data[kind]]
+    extra_file = overlay / "install.json"
+    if extra_file.is_file():
+        extra = json.loads(extra_file.read_text())
+        base = overlay.resolve()
+        for kind in ("commands", "extensions", "skills"):
+            data[kind] += [
+                Path(os.path.normpath(base / Path(path).expanduser()))
+                for path in extra.get(kind, [])
+            ]
+        skip = set(extra.get("skip", []))
+        for kind in ("commands", "extensions", "skills"):
+            data[kind] = [path for path in data[kind] if path.name not in skip]
+        for kind in ("hooks", "setup"):
+            data[kind] = [entry for entry in data[kind] if entry["name"] not in skip]
+        data["prompts"] = [a for a in data["prompts"] if f"{a}-prompt" not in skip]
+    return data
+
+
+# ---------- links ----------
+
+
+def link_change(link, source):
+    """What to do so that link points to source: None, "link" or "relink"."""
+    if not source.exists():
+        raise Conflict(f"missing source: {source}")
+    if link.is_symlink():
+        if link.resolve() == source.resolve():
+            return None
+        target = Path(os.path.normpath(link.parent / os.readlink(link)))
+        if target.is_relative_to(ROOT):
+            return "relink"
+        raise Conflict(f"{link} links to {target}")
+    if link.exists():
+        raise Conflict(f"{link} exists and is not a link")
+    return "link"
+
+
+def stale_links(folder, wanted):
+    """Links into this repository that the manifest no longer lists."""
+    if not folder.is_dir():
+        return []
+    return [
+        entry
+        for entry in sorted(folder.iterdir())
+        if entry.is_symlink()
+        and entry.name not in wanted
+        and Path(os.path.normpath(folder / os.readlink(entry))).is_relative_to(ROOT)
+    ]
+
+
+def make_link(link, source):
+    if link_change(link, source) == "relink":
+        link.unlink()
+    if not link.is_symlink():
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(source)
+
+
+# ---------- hooks ----------
+
+
+def commands_in(value):
+    """Every `command` string inside a hook entry."""
+    if isinstance(value, dict):
+        own = [value["command"]] if isinstance(value.get("command"), str) else []
+        return own + [c for v in value.values() for c in commands_in(v)]
+    if isinstance(value, list):
+        return [c for v in value for c in commands_in(v)]
+    return []
+
+
+def fill(value):
+    """Replace {repo} and {bun} in a hook entry with paths on this machine."""
+    if isinstance(value, dict):
+        return {k: fill(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [fill(v) for v in value]
+    if isinstance(value, str) and "{bun}" in value:
+        bun = shutil.which("bun")
+        if not bun:
+            raise Conflict("bun is not on PATH; the guards need it")
+        value = value.replace("{bun}", shlex.quote(bun))
+    return (
+        value.replace("{repo}", shlex.quote(str(ROOT)))
+        if isinstance(value, str)
+        else value
+    )
+
+
+def script_of(command):
+    """The part of one of our commands that starts at this repository's path."""
+    return command[command.index(shlex.quote(str(ROOT))) :]
+
+
+def merge(current, add, where):
+    """Add our hook entries to current in place. Return True when that changed something."""
+    changed = False
+    for key, value in add.items():
+        if key not in current:
+            current[key] = copy.deepcopy(value)
+            changed = True
+        elif isinstance(value, list) and isinstance(current[key], list):
+            changed |= merge_list(current[key], value, f"{where} {key}")
+        elif (
+            isinstance(value, dict)
+            and isinstance(current[key], dict)
+            and "command" not in value
+        ):
+            changed |= merge(current[key], value, f"{where} {key}")
+        elif not any(
+            c.endswith(script_of(command))
+            for command in commands_in(value)
+            for c in commands_in(current[key])
+        ):
+            raise Conflict(f"{where} already sets {key}")
+    return changed
+
+
+def merge_list(current, entries, where):
+    changed = False
+    for entry in entries:
+        (command,) = commands_in(entry)
+        script = script_of(command)
+        name = script.removeprefix(shlex.quote(str(ROOT)))
+        same = [e for e in current if any(c.endswith(script) for c in commands_in(e))]
+        if any(e.get("matcher") == entry.get("matcher") for e in same):
+            continue
+        if same:
+            raise Conflict(f"{where} runs {name[1:]} with another matcher")
+        other = [c for e in current for c in commands_in(e) if c.endswith(name)]
+        if other:
+            raise Conflict(f"{where} already runs another copy: {other[0]}")
+        current.append(copy.deepcopy(entry))
+        changed = True
+    return changed
+
+
+def merged_file(path, entries):
+    """The JSON file with our entries added, or None when it already has them."""
+    try:
+        data = json.loads(path.read_text()) if path.exists() else {}
+    except ValueError as error:
+        raise Conflict(f"{path} is not valid JSON: {error}") from error
+    if not isinstance(data, dict):
+        raise Conflict(f"{path} is not a JSON object")
+    if data.get("disableAllHooks"):
+        raise Conflict(f"{path} sets disableAllHooks")
+    changed = False
+    for entry in entries:
+        for key in entry["add"]:
+            if isinstance(data.get(key), dict) and data[key].get("enabled") is False:
+                raise Conflict(f"{path} disables {key}")
+        changed |= merge(data, fill(entry["add"]), str(path))
+    return data if changed else None
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path = path.resolve()
+    backup = path.with_name(path.name + BACKUP_SUFFIX)
+    if path.exists() and not backup.exists():
+        shutil.copy2(path, backup)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    if path.exists():
+        shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+
+
+# ---------- plan ----------
+
+
+def load_prompt():
+    path = str(ROOT / "prompt/prompt")
+    loader = importlib.machinery.SourceFileLoader("agent_prompt", path)
+    module = importlib.util.module_from_spec(
+        importlib.util.spec_from_loader(loader.name, loader)
+    )
+    loader.exec_module(module)
+    return module
+
+
+def plan(agents, overlay):
+    """(changes, conflicts). A change is (agent, text, function); a conflict is (agent, text)."""
+    data = manifest(overlay)
+    changes, conflicts = [], []
+
+    def attempt(agent, step):
+        try:
+            change = step()
+        except (Conflict, OSError) as error:
+            conflicts.append((agent, str(error)))
+        else:
+            if change:
+                changes.append((agent, *change))
+
+    def link_step(folder, source):
+        link = folder / source.name
+        action = link_change(link, source)
+        return action and (
+            f"{action} {link} -> {source}",
+            lambda: make_link(link, source),
+        )
+
+    folders = [("commands", COMMANDS, data["commands"])]
+    if "pi" in agents:
+        folders.append(("pi", EXTENSIONS, data["extensions"]))
+    done = set()
+    for agent in agents:
+        if SKILLS[agent] not in done:
+            done.add(SKILLS[agent])
+            folders.append((agent, SKILLS[agent], data["skills"]))
+    for agent, folder, sources in folders:
+        for source in sources:
+            attempt(agent, lambda f=folder, s=source: link_step(f, s))
+        for entry in stale_links(folder, {s.name for s in sources}):
+            changes.append(
+                (agent, f"remove {entry} (not in install.json)", entry.unlink)
+            )
+
+    files = {}
+    for hook in data["hooks"]:
+        if hook["agent"] in agents:
+            files.setdefault((hook["agent"], hook["file"]), []).append(hook)
+    for (agent, name), entries in files.items():
+        path = Path(name).expanduser()
+
+        def hook_step(path=path, entries=entries):
+            merged = merged_file(path, entries)
+            names = ", ".join(e["name"] for e in entries)
+            return merged and (
+                f"add hooks to {path}: {names}",
+                lambda: write_json(path, merged),
+            )
+
+        attempt(agent, hook_step)
+
+    prompt = load_prompt()
+    prompt.OVERLAY = overlay
+    for agent in data["prompts"]:
+        if agent in agents:
+
+            def prompt_step(agent=agent):
+                state, target = prompt.state(agent), prompt.TARGETS[agent]
+                if state == "hand-written":
+                    raise Conflict(
+                        f"{target} is not generated by this repository; move its text to the "
+                        "overlay, then run prompt/prompt apply, which keeps a backup"
+                    )
+                return state != "ok" and (
+                    f"write {target}",
+                    lambda: prompt.apply(agent),
+                )
+
+            attempt(agent, prompt_step)
+
+    needed = {p.name for p in data["skills"]}
+    if "pi" in agents:
+        needed |= {p.name for p in data["extensions"]}
+    for step in data["setup"]:
+        if step["name"] in needed and not (ROOT / step["needs"]).exists():
+            conflicts.append(
+                ("setup", f"{step['name']} is not set up. In {ROOT} run: {step['run']}")
+            )
+    return changes, conflicts
+
+
+def check(agents, overlay, as_json):
+    changes, conflicts = plan(agents, overlay)
+    problems = [(agent, f"to do: {text}") for agent, text, _ in changes] + conflicts
+    if str(COMMANDS) not in os.environ.get("PATH", "").split(os.pathsep):
+        problems.append(("commands", f"{COMMANDS} is not on PATH"))
+    rows = []
+    for name in ("setup", "commands", *agents):
+        found = [text for agent, text in problems if agent == name]
+        rows.append({"agent": name, "ok": not found, "problems": found})
+    if as_json:
+        print(json.dumps(rows, indent=2))
+    else:
+        for row in rows:
+            if row["ok"]:
+                print(f"OK   {row['agent']}")
+            for text in row["problems"]:
+                print(f"FAIL {row['agent']}: {text}", file=sys.stderr)
+    return int(bool(problems))
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("agents", nargs="*", metavar="AGENT", help=", ".join(AGENTS))
+    parser.add_argument(
+        "--dry-run", action="store_true", help="print the plan, change nothing"
+    )
+    parser.add_argument(
+        "--private", type=Path, metavar="DIR", help="the private overlay folder"
+    )
+    parser.add_argument("--check", action="store_true", help="same as ./check")
+    parser.add_argument("--json", action="store_true", help="with --check: print JSON")
+    args = parser.parse_args()
+    if unknown := set(args.agents) - set(AGENTS):
+        parser.error(f"unknown agent: {', '.join(sorted(unknown))}")
+    agents = [a for a in AGENTS if a in args.agents] or list(AGENTS)
+    overlay = Path(
+        os.environ.get("AGENT_CONFIG_PRIVATE") or DEFAULT_OVERLAY
+    ).expanduser()
+    first = []
+    if args.private:
+        if os.environ.get("AGENT_CONFIG_PRIVATE"):
+            parser.error("--private and AGENT_CONFIG_PRIVATE exclude each other")
+        overlay = args.private.expanduser().resolve()
+        if not overlay.is_dir():
+            parser.error(f"--private: {overlay} is not a folder")
+        try:
+            if link_change(DEFAULT_OVERLAY, overlay):
+                first = [
+                    (
+                        "overlay",
+                        f"link {DEFAULT_OVERLAY} -> {overlay}",
+                        lambda: make_link(DEFAULT_OVERLAY, overlay),
+                    )
+                ]
+        except Conflict as error:
+            sys.exit(f"install: {error}")
+    if args.check:
+        return check(agents, overlay, args.json)
+
+    changes, conflicts = plan(agents, overlay)
+    changes = first + changes
+    if conflicts:
+        for agent, text in conflicts:
+            print(f"conflict {agent}: {text}", file=sys.stderr)
+        print(
+            "install: nothing changed. Resolve each conflict, or name the entry under `skip` "
+            "in the overlay's install.json.",
+            file=sys.stderr,
+        )
+        return 1
+    for _, text, apply in changes:
+        print(f"{'would ' if args.dry_run else ''}{text}")
+        if not args.dry_run:
+            apply()
+    if not changes:
+        print("nothing to do")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

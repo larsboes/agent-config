@@ -1,0 +1,33 @@
+#!/bin/bash
+# Merge a newer upstream Pi Web Access into pi/pi-web-access and keep the local changes.
+# Usage: pi/update-web-access COMMIT   (full hash; see pi/pi-web-access/UPSTREAM.md)
+# UPSTREAM_URL overrides the source repository, for example with a local clone.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dir=pi/pi-web-access
+url="${UPSTREAM_URL:-https://github.com/nicobailon/pi-web-access.git}"
+new="${1:-}"
+[[ "$new" =~ ^[0-9a-f]{40}$ ]] || { echo "usage: pi/update-web-access FULL_COMMIT_HASH" >&2; exit 64; }
+[[ -z "$(git status --porcelain -- "$dir")" ]] || { echo "update-web-access: $dir has uncommitted changes" >&2; exit 1; }
+# shellcheck disable=SC2016 # the backticks are literal
+base=$(sed -n 's/^Base commit: `\([0-9a-f]\{40\}\)`$/\1/p' "$dir/UPSTREAM.md")
+[[ -n "$base" ]] || { echo "update-web-access: no base commit in $dir/UPSTREAM.md" >&2; exit 1; }
+
+git fetch -q --no-tags --depth 1 "$url" "$base" "$new"
+patch=$(mktemp)
+trap 'rm -f "$patch"' EXIT
+git diff --binary "$base" "$new" -- . ':!.github' ':!banner.png' ':!*.mp4' > "$patch"
+[[ -s "$patch" ]] || { echo "nothing to merge"; exit 0; }
+status=0
+git apply --3way --directory="$dir" "$patch" || status=$?
+if ((status)) && [[ -z "$(git status --porcelain -- "$dir")" ]]; then
+  echo "update-web-access: the patch did not apply; nothing changed" >&2
+  exit 1
+fi
+sed "s/^Base commit: .*/Base commit: \`$new\`/" "$dir/UPSTREAM.md" > "$patch"
+cat "$patch" > "$dir/UPSTREAM.md"
+if ((status)); then
+  echo "Merged with conflicts. Resolve them, then run the checks in $dir/UPSTREAM.md." >&2
+  exit 1
+fi
+echo "Merged $new. Run the checks in $dir/UPSTREAM.md, then commit."

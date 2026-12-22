@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Show which agent sessions work in which repository and which files each one changed.
+
+  sessions [--minutes N] [--json] [PATH]
+
+A session counts when its log changed in the last N minutes (default 120). For each
+repository it lists those sessions (live when an agent process runs in that folder), the
+uncommitted files each one edited with an edit tool, the files its shell commands name (they
+may only have been read), and uncommitted files no session touched (a person or a script).
+With PATH, only the repository that contains PATH is shown.
+
+Sources: Pi logs in ~/.pi/agent/sessions, Claude Code logs in ~/.claude/projects (edit,
+write and shell tool calls), running `pi`, `claude` and `agy` processes, and `git status`.
+Antigravity has no log here, so it shows only as a live process.
+"""
+
+import argparse
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+HOME = Path.home()
+LOGS = {"pi": HOME / ".pi/agent/sessions", "claude": HOME / ".claude/projects"}
+PROCESSES = ("pi", "claude", "agy")
+# The calling agent's own session, so it can tell its files from other sessions' files.
+OWN_IDS = {os.environ.get(v) for v in ("CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID")} - {
+    None,
+    "",
+}
+EDIT_TOOLS = {
+    "pi": {"edit", "write"},
+    "claude": {"Edit", "Write", "NotebookEdit", "MultiEdit"},
+}
+SHELL_TOOLS = {"pi": "bash", "claude": "Bash"}
+
+
+def tool_calls(entry, agent):
+    """(tool name, arguments) of each tool call in one log entry."""
+    message = entry.get("message") or {}
+    if message.get("role") != "assistant":
+        return []
+    return [
+        (b.get("name"), b.get("arguments" if agent == "pi" else "input") or {})
+        for b in message.get("content") or []
+        if isinstance(b, dict) and b.get("type") in ("toolCall", "tool_use")
+    ]
+
+
+def read_session(agent, path):
+    cwd, edited, commands = None, [], []
+    with path.open(errors="replace") as f:
+        for line in f:
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            cwd = cwd or entry.get("cwd")
+            for name, args in tool_calls(entry, agent):
+                target = (
+                    args.get("path")
+                    or args.get("file_path")
+                    or args.get("notebook_path")
+                )
+                if name in EDIT_TOOLS[agent] and target:
+                    edited.append(str(Path(cwd or "/", target).resolve()))
+                elif name == SHELL_TOOLS[agent] and args.get("command"):
+                    commands.append(str(args["command"]))
+    if not cwd:
+        return None
+    modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+    return {
+        "agent": agent,
+        "id": path.stem[-36:],
+        "cwd": str(Path(cwd).resolve()),
+        "last": modified,
+        "edited": sorted(set(edited)),
+        "commands": "\n".join(commands),
+    }
+
+
+def named_in_shell(session, root, file):
+    """Whether one of the session's shell commands names the file by a path, not a bare name."""
+    names = {file, str(Path(file).relative_to(root))}
+    try:
+        names.add(str(Path(file).relative_to(session["cwd"])))
+    except ValueError:
+        pass
+    return any("/" in n and n in session["commands"] for n in names)
+
+
+def recent_sessions(minutes):
+    now = datetime.now(timezone.utc).timestamp()
+    for agent, root in LOGS.items():
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*.jsonl"):
+            if "subagents" in path.parts or now - path.stat().st_mtime > minutes * 60:
+                continue
+            session = read_session(agent, path)
+            if session:
+                yield session
+
+
+def live_processes():
+    """(agent, cwd) of each running agent process. Uses `ps`, not `pgrep`: inside Pi's shell
+    `pgrep` finds no process (checked 2026-12-17), while `ps` and `lsof` work."""
+    found = []
+    listing = subprocess.run(
+        ["ps", "-axo", "pid=,comm="], capture_output=True, text=True
+    ).stdout
+    for line in listing.splitlines():
+        pid, _, agent = line.strip().partition(" ")
+        if agent.strip() not in PROCESSES:
+            continue
+        out = subprocess.run(
+            ["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"],
+            capture_output=True,
+            text=True,
+        ).stdout
+        cwd = next((x[1:] for x in out.splitlines() if x.startswith("n")), None)
+        if cwd:
+            found.append((agent.strip(), str(Path(cwd).resolve())))
+    return found
+
+
+def repo_root(path):
+    result = subprocess.run(
+        ["git", "-C", path, "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+    )
+    return (
+        str(Path(result.stdout.strip()).resolve()) if result.returncode == 0 else None
+    )
+
+
+def changed_files(root):
+    out = subprocess.run(
+        ["git", "-C", root, "status", "--porcelain", "-z", "--untracked-files=all"],
+        capture_output=True,
+        text=True,
+    ).stdout
+    files, entries = [], out.split("\0")
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        if len(entry) > 3:
+            files.append(str(Path(root, entry[3:]).resolve()))
+            if entry[0] in "RC":  # a rename lists the old path next; skip it
+                i += 1
+        i += 1
+    return files
+
+
+def report(minutes, only=None):
+    repos = defaultdict(lambda: {"sessions": [], "live": Counter()})
+    for session in recent_sessions(minutes):
+        root = repo_root(session["cwd"])
+        if root:
+            repos[root]["sessions"].append(session)
+    for agent, cwd in live_processes():
+        root = repo_root(cwd)
+        if root:
+            repos[root]["live"][agent] += 1
+    if only:
+        wanted = repo_root(only)
+        repos = {r: v for r, v in repos.items() if r == wanted}
+    result = []
+    for root, data in sorted(repos.items()):
+        changed = changed_files(root)
+        sessions, attributed = [], set()
+        # With N live processes of an agent here, its N most recent sessions count as live.
+        seen = Counter()
+        for s in sorted(data["sessions"], key=lambda s: s["last"], reverse=True):
+            seen[s["agent"]] += 1
+            mine = [f for f in changed if f in s["edited"]]
+            maybe = [
+                f
+                for f in changed
+                if f not in s["edited"] and named_in_shell(s, root, f)
+            ]
+            attributed.update(mine + maybe)
+            sessions.append(
+                {
+                    "agent": s["agent"],
+                    "id": s["id"],
+                    "last": s["last"].astimezone().strftime("%H:%M"),
+                    "live": seen[s["agent"]] <= data["live"][s["agent"]],
+                    "you": s["id"] in OWN_IDS,
+                    "files": [str(Path(f).relative_to(root)) for f in mine],
+                    "maybe": [str(Path(f).relative_to(root)) for f in maybe],
+                }
+            )
+        result.append(
+            {
+                "repo": root,
+                "live": sorted(data["live"].elements()),
+                "sessions": sessions,
+                "unattributed": [
+                    str(Path(f).relative_to(root))
+                    for f in changed
+                    if f not in attributed
+                ],
+            }
+        )
+    return result
+
+
+def markdown(result, minutes):
+    if not result:
+        return f"No agent session changed a log in the last {minutes} minutes.\n"
+    out = []
+    for repo in result:
+        live = ", ".join(repo["live"]) or "none"
+        out += [
+            f"## {repo['repo'].replace(str(HOME), '~')}",
+            "",
+            f"Live agent processes: {live}.",
+        ]
+        for s in repo["sessions"]:
+            state = ("live" if s["live"] else "idle") + (", you" if s["you"] else "")
+            files = (
+                "edited " + ", ".join(s["files"])
+                if s["files"]
+                else "no uncommitted edits"
+            )
+            out.append(
+                f"- {s['agent']} {s['id'][:8]} ({state}, last {s['last']}): {files}"
+            )
+            if s["maybe"]:
+                out.append(
+                    f"  - named in its shell commands, maybe changed: {', '.join(s['maybe'])}"
+                )
+        if repo["unattributed"]:
+            out.append(f"- not edited by a session: {', '.join(repo['unattributed'])}")
+        out.append("")
+    return "\n".join(out)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("path", nargs="?")
+    parser.add_argument("--minutes", type=int, default=120)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    result = report(args.minutes, args.path)
+    sys.stdout.write(
+        json.dumps(result, indent=2) + "\n"
+        if args.json
+        else markdown(result, args.minutes)
+    )
+
+
+if __name__ == "__main__":
+    main()

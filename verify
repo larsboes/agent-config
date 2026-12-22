@@ -1,0 +1,40 @@
+#!/bin/bash
+# Run every test and check in this repository, one after the other. Exit 1 if any fails.
+# Arguments select parts by name, for example: ./verify python bun
+set -uo pipefail
+cd "$(dirname "$0")" || exit 1
+unset AGENT_CONFIG_PRIVATE
+empty=$(mktemp -d)
+trap 'rm -rf "$empty"' EXIT
+export AGENT_CONFIG_PRIVATE="$empty" # never read your own overlay
+wanted=" $* "
+failed=0
+
+part() {
+    local name="$1" out
+    shift
+    [[ "$wanted" == "  " || "$wanted" == *" $name "* ]] || return 0
+    if out=$("$@" 2>&1 </dev/null); then
+        echo "OK    $name: $*"
+        grep -E '^(Ran [0-9]+ tests?|# (tests|pass|fail) |ℹ (tests|pass|fail) )' <<<"$out" | sed 's/^/        /'
+    else
+        echo "FAIL  $name: $*"
+        tail -40 <<<"$out"
+        failed=1
+    fi
+}
+
+for test in test_install.py */test_*.py; do
+    [[ "$test" == contain/* ]] || part python python3 -m unittest "$test"
+done
+part python python3 -m unittest discover -s contain
+part handoff bash skills/pi-handoff/test-handoff
+part handoff node --test pi/rex-handoff/handoff.test.ts
+part bun bun test ./guard ./pi/persist-check.test.ts ./pi/review.test.ts ./pi/secrets-guard.test.ts ./pi/usage-footer.test.ts
+part bun bun run --cwd pi typecheck
+part questions bun run --cwd pi/pi-questions check
+part web npm --prefix pi/pi-web-access run -s typecheck
+part web npm --prefix pi/pi-web-access test
+part lint uvx ruff check .
+part lint shellcheck check verify pi/update-web-access skills/modern-web-guidance/install.sh skills/pi-handoff/handoff skills/pi-handoff/test-handoff
+exit "$failed"

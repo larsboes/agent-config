@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Put one decision to one model from each lab: a blind round, then cross-examination.
+
+  council run --question TEXT|@FILE [--option X]... [--context FILE]... [--members a,b,c]
+              [--quick] [--max-rounds N] [--out DIR]
+  council check DIR/council.json --verdict DIR/verdict.md
+
+Members are the owner's subscribed agent CLIs, called without tools: anthropic (`claude -p`),
+openai (Pi on the ChatGPT login), google (`agy -p`). Every member gets the same brief and no
+persona. Round 1 is blind. In each later round a member sees the others only as letters and
+must take a stance on each. Stop rule: stop after a round in which every pair agrees; else run
+until --max-rounds (default 3). --quick runs the blind round only.
+
+`run` writes council.json and transcript.md and prints the transcript. It exits 0, 2 when
+fewer than two members answered, 64 on a usage error. `check` exits 1 when verdict.md lacks a
+required section or calls a split pair agreed. Method: LifeOS Council by Daniel Miessler (MIT, ../skills/council/LICENSE-LifeOS),
+https://github.com/danielmiessler/LifeOS/tree/main/LifeOS/install/skills/Council
+"""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from itertools import combinations
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+TIMEOUT = 300
+MAX_CONTEXT = 400_000
+# Each member: a command that takes the prompt as its last argument and prints the answer.
+MEMBERS = {
+    "anthropic": [
+        "claude",
+        "-p",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--output-format",
+        "text",
+    ],
+    # Pi's default "high" thinking did not answer within 300 s on 2026-12-17; "medium" took 7 s.
+    "openai": ["pi", "-p", "--no-tools", "--no-session", "--thinking", "medium"],
+    "google": ["agy", "--mode", "plan", "-p="],
+}
+CREDENTIAL = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|"
+    r"\bAKIA[0-9A-Z]{16}\b|\bxox[abpr]-[A-Za-z0-9-]{10,}"
+)
+POSITION = re.compile(r"^\W*POSITION\W*:", re.I)
+CHOICE = re.compile(r"^\W*CHOICE\W*:", re.I)
+VERDICT_SECTIONS = (
+    "Recommendation",
+    "Agreement",
+    "Split",
+    "Strongest objection",
+    "What would flip it",
+)
+
+BRIEF = """You are one member of a council of models from different labs. Every member gets this
+same brief. Think for yourself; do not try to guess what the others will say.
+
+Decision: {question}
+{options}{context}
+Answer in this shape:
+1. Position: one sentence.
+2. Reasoning: the facts and trade-offs it rests on. Say which facts you assume.
+3. What would change your mind.
+Last line, exactly: POSITION: <your position in at most 12 words>{choice_line}"""
+
+CROSS = """Round {round} of the council. Your earlier answer is member {me}. The other members, named
+only by letter:
+
+{others}
+
+For each other member, state AGREE or DISAGREE with its position. Where you disagree, give one
+specific objection to its actual argument. Then state your position now; if it moved, say what
+moved it. Do not agree to end the debate: a stated disagreement is a useful result.
+
+Last lines, exactly:
+{stance_lines}
+POSITION: <your position now in at most 12 words>{choice_line}"""
+
+
+def call(member, prompt):
+    command = MEMBERS[member]
+    argv = (
+        command[:-1] + [command[-1] + prompt]
+        if command[-1].endswith("=")
+        else command + [prompt]
+    )
+    # An empty folder: no project AGENTS.md or docs/ reach the member.
+    with tempfile.TemporaryDirectory(prefix="council-") as cwd:
+        try:
+            result = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired:
+            return None, f"no answer within {TIMEOUT} s"
+        except OSError as error:
+            return None, f"{argv[0]} did not start: {error.strerror}"
+    answer = trim(result.stdout)
+    if result.returncode or not answer:
+        return None, (result.stderr.strip() or f"exit {result.returncode}, no output")[
+            :300
+        ]
+    return answer, None
+
+
+def trim(text):
+    """The answer up to its first POSITION line and the CHOICE line after it. Antigravity printed
+    its answer twice with a persist-check line between (2026-12-17); the repeat is cut."""
+    lines = text.strip().splitlines()
+    end = next(
+        (i for i, line in enumerate(lines) if POSITION.match(line)), len(lines) - 1
+    )
+    while end + 1 < len(lines) and CHOICE.match(lines[end + 1]):
+        end += 1
+    return "\n".join(lines[: end + 1]).strip()
+
+
+def field(answer, name):
+    found = re.findall(rf"^\W*{name}\W*:\s*(.+)$", answer or "", re.M | re.I)
+    return found[-1].strip() if found else None
+
+
+def stances(answer, letters):
+    out = {}
+    for letter in letters:
+        value = field(answer, f"STANCE {letter}")
+        if value:
+            out[letter] = "agree" if value.lower().startswith("agree") else "disagree"
+    return out
+
+
+def agreement_map(answers, options):
+    """Pair -> True (agree), False (split) or None (not measured)."""
+    pairs = {}
+    letters = sorted(answers)
+    for a, b in combinations(letters, 2):
+        if options:
+            ca, cb = (
+                field(answers[a]["text"], "CHOICE"),
+                field(answers[b]["text"], "CHOICE"),
+            )
+            pairs[f"{a}-{b}"] = None if not (ca and cb) else ca.lower() == cb.lower()
+        else:
+            sa = answers[a].get("stances", {}).get(b)
+            sb = answers[b].get("stances", {}).get(a)
+            pairs[f"{a}-{b}"] = None if not (sa and sb) else sa == sb == "agree"
+    return pairs
+
+
+def run(args):
+    question = (
+        Path(args.question[1:]).read_text()
+        if args.question.startswith("@")
+        else args.question
+    )
+    context = ""
+    for path in args.context:
+        context += f"\n--- {path} ---\n{Path(path).read_text()}\n"
+    if len(context) > MAX_CONTEXT:
+        sys.exit(
+            f"council: context is {len(context)} bytes; the limit is {MAX_CONTEXT}. Pass the part that matters."
+        )
+    if CREDENTIAL.search(question + context):
+        sys.exit(
+            "council: the question or a context file holds something shaped like a credential. Remove it."
+        )
+    members = args.members.split(",")
+    unknown = [m for m in members if m not in MEMBERS]
+    if unknown or len(members) < 2:
+        print(
+            f"council: members must be two or more of {', '.join(MEMBERS)}",
+            file=sys.stderr,
+        )
+        return 64
+    letters = {m: chr(ord("A") + i) for i, m in enumerate(members)}
+    options = "".join(f"Option: {o}\n" for o in args.option)
+    choice_line = (
+        f"\nCHOICE: <exactly one of: {' | '.join(args.option)}>" if args.option else ""
+    )
+    brief = BRIEF.format(
+        question=question.strip(),
+        options=f"\n{options}" if options else "",
+        context=f"\nContext files, in full:\n{context}" if context else "",
+        choice_line=choice_line,
+    )
+    rounds, missing = [], {}
+    live = list(members)
+    for number in range(1, 1 + (1 if args.quick else args.max_rounds)):
+        prompts = {}
+        for m in live:
+            if number == 1:
+                prompts[m] = brief
+            else:
+                others = [x for x in live if x != m]
+                text = "\n\n".join(
+                    f"Member {letters[o]}:\n{rounds[-1][letters[o]]['text']}"
+                    for o in others
+                )
+                prompts[m] = (
+                    brief
+                    + "\n\n"
+                    + CROSS.format(
+                        round=number,
+                        me=letters[m],
+                        others=text,
+                        stance_lines="\n".join(
+                            f"STANCE {letters[o]}: AGREE or DISAGREE" for o in others
+                        ),
+                        choice_line=choice_line,
+                    )
+                )
+        with ThreadPoolExecutor(len(live)) as pool:
+            results = dict(zip(live, pool.map(call, live, [prompts[m] for m in live])))
+        answers = {}
+        for m, (text, error) in results.items():
+            if error:
+                missing[m] = error
+                continue
+            others = [letters[x] for x in live if x != m]
+            answers[letters[m]] = {
+                "member": m,
+                "text": text,
+                "position": field(text, "POSITION"),
+                "stances": stances(text, others) if number > 1 else {},
+            }
+        live = [m for m in live if m not in missing]
+        rounds.append(answers)
+        if len(live) < 2:
+            break
+        if number > 1 and all(
+            v is True for v in agreement_map(answers, args.option).values()
+        ):
+            break
+    final = rounds[-1]
+    result = {
+        "question": question.strip(),
+        "options": args.option,
+        "context": args.context,
+        "members": {letters[m]: m for m in members},
+        "missing": missing,
+        "rounds": rounds,
+        "map": agreement_map(final, args.option)
+        if len(rounds) > 1 or args.option
+        else {},
+        "quick": args.quick,
+    }
+    out = Path(
+        args.out
+        or Path.home()
+        / ".cache/agent-config/council"
+        / datetime.now().strftime("%Y%m%d-%H%M%S")
+    )
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "council.json").write_text(json.dumps(result, indent=2) + "\n")
+    transcript = render(result)
+    (out / "transcript.md").write_text(transcript)
+    print(transcript)
+    print(f"council: wrote {out}/council.json and transcript.md", file=sys.stderr)
+    return 0 if len(final) >= 2 else 2
+
+
+def render(result):
+    lines = [f"# Council: {result['question'][:120]}", ""]
+    lines.append(
+        "Members: " + ", ".join(f"{k} = {v}" for k, v in result["members"].items())
+    )
+    for m, why in result["missing"].items():
+        lines.append(f"Missing: {m} ({why})")
+    if result["map"]:
+        lines += ["", "## Agreement map (final round)", ""]
+        for pair, value in result["map"].items():
+            lines.append(
+                f"- {pair}: {'agree' if value else 'split' if value is False else 'not measured'}"
+            )
+    for i, answers in enumerate(result["rounds"], 1):
+        lines += [
+            "",
+            f"## Round {i}" + (" (blind)" if i == 1 else " (cross-examination)"),
+        ]
+        for letter, a in sorted(answers.items()):
+            lines += ["", f"### {letter} ({a['member']})", "", a["text"]]
+    return "\n".join(lines) + "\n"
+
+
+def check(args):
+    result = json.loads(Path(args.council).read_text())
+    verdict = Path(args.verdict).read_text()
+    failures = [
+        f"verdict has no '## {s}' section"
+        for s in VERDICT_SECTIONS
+        if f"## {s}" not in verdict
+    ]
+    split_section = verdict.split("## Split", 1)[-1].split("\n## ", 1)[0].lower()
+    for pair, value in result["map"].items():
+        if value is False and pair not in verdict and "none" in split_section:
+            failures.append(
+                f"the map shows {pair} split, but the Split section says none"
+            )
+    for line in failures:
+        print(f"✗ {line}")
+    return 1 if failures else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--question", required=True)
+    r.add_argument("--option", action="append", default=[])
+    r.add_argument("--context", action="append", default=[])
+    r.add_argument("--members", default=",".join(MEMBERS))
+    r.add_argument("--quick", action="store_true")
+    r.add_argument("--max-rounds", type=int, default=3)
+    r.add_argument("--out")
+    c = sub.add_parser("check")
+    c.add_argument("council")
+    c.add_argument("--verdict", required=True)
+    args = parser.parse_args()
+    if args.command == "run" and args.option and len(args.option) < 2:
+        parser.error("--option needs two or more options")
+    return run(args) if args.command == "run" else check(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

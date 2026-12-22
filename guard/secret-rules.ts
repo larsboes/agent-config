@@ -1,0 +1,226 @@
+/**
+ * Secret-file and secret-command rules shared by every agent guard.
+ *
+ * Pi: ../pi/secrets-guard.ts. Antigravity: ./agy-hook.ts. Pure functions only,
+ * so every guard blocks the same paths and commands.
+ */
+
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
+
+// ---- patterns -----------------------------------------------------------
+
+/** File path patterns that contain secrets — blocked from read/edit. */
+export const SECRET_FILE_PATTERNS: RegExp[] = [
+  /(^|\/)\.dev\.vars(?:\..+)?$/,
+  /\.env$/,
+  /\.env\.[a-zA-Z0-9_.-]+$/,   // .env.local, .env.production, .env.development
+  /\.secrets?$/,
+  /\.secrets?\.[a-zA-Z0-9_.-]+$/,
+  /credentials?\./i,
+  /\.pem$/,
+  /\.key$/,
+  /\.p12$/,
+  /\.pfx$/,
+  /token\./i,
+  /secret\./i,
+  // credential stores & private keys with no tell-tale extension
+  /(^|\/)\.netrc$/,
+  /(^|\/)\.git-credentials$/,
+  /(^|\/)config\/git\/credentials$/,
+  /kubeconfig/i,
+  /(^|\/)\.ssh\/id_/,          // id_rsa, id_ed25519, … (no extension)
+  /(^|\/)\.(ssh|gnupg|aws|kube)(\/|$)/, // credential folders: keys, keyrings, cloud and cluster logins
+];
+
+/** Bash commands or patterns that leak secrets. */
+export const SECRET_BASH_PATTERNS: RegExp[] = [
+  // cat/grep/head/tail etc. on secret files
+  /\b(cat|bat|less|more|head|tail|nl|tac|rev)\s+.*\.env/,
+  /\b(cat|bat|less|more|head|tail|nl|tac|rev)\s+.*\.secrets?/,
+  /\b(grep|rg|ag|ack|find|sed)\s+.*\.env/,
+  /\b(grep|rg|ag|ack|find|sed)\s+.*\.secrets?/,
+  /\b(wc|sort|uniq)\s+.*\.env/,
+  /\b(wc|sort|uniq)\s+.*\.secrets?/,
+  // Bitwarden read operations
+  /\bbw\s+get\b/,
+  /\bbw\s+list\b/,
+  /\bbw\s+sync\b/,
+  /\bbw\s+export\b/,
+  // Printing env vars that likely hold secrets
+  /\becho\s+\$[A-Z_]*(?:TOKEN|SECRET|KEY|PASSWORD|PASS|CREDENTIAL|API_KEY|SECRET_)\w*/,
+  /\bprintenv\b/,
+  // A bare `env` dump: `env` at a command position, optionally with flags, then a
+  // pipe, a redirect, a separator or the end of the command. Anchored this way,
+  // the word "env" inside `process.env.X = …`, `env_file:` or `environment:` is
+  // not a dump, while `env`, `env | grep`, `env > f`, `x; env` and `$(env)` are.
+  // The previous rule here required a trailing newline, so it missed a plain
+  // `env` (the common case) and blocked any multi-line command mentioning env.
+  /(^|[;&|()`]\s*|\bsudo\s+)env(\s+-{1,2}[\w-]+)*\s*($|[|>;&)`])/m,
+  // OpenSSL reading private keys
+  /\bopenssl\s+(?:pkey|rsa|ec|dsa)\s+.*-in\s+.*\.(?:pem|key)/,
+];
+
+/** Env-var name patterns that hold secrets — stripped from tool output. */
+
+export const SECRET_VAR_PATTERNS: RegExp[] = [
+  /TOKEN/i,
+  /SECRET/i,
+  /PASSWORD/i,
+  /PASS(?:_|$)/i,
+  /API_KEY/i,
+  /APIKEY/i,
+  /CREDENTIAL/i,
+  /AUTH/i,
+  /_KEY$/i,
+  /_ID$/i,
+];
+
+// ---- helpers -----------------------------------------------------------
+
+/** Check if a path matches any secret-file pattern. */
+export function isSecretPath(path: string): boolean {
+  const normalized = path.replace(/\\/g, "/");
+  return SECRET_FILE_PATTERNS.some((p) => p.test(normalized));
+}
+
+/** Resolve symlinks, including symlinked parents of a path that does not exist yet. */
+function canonicalPath(rawPath: string, cwd: string): string {
+  const lexical = resolve(cwd, rawPath);
+  let existing = lexical;
+  const missingSegments: string[] = [];
+
+  while (!existsSync(existing)) {
+    const parent = dirname(existing);
+    if (parent === existing) return lexical;
+    missingSegments.unshift(basename(existing));
+    existing = parent;
+  }
+
+  return resolve(realpathSync(existing), ...missingSegments);
+}
+
+export function isSecretToolPath(rawPath: string, cwd: string): boolean {
+  return isSecretPath(rawPath) || isSecretPath(canonicalPath(rawPath, cwd));
+}
+
+/** Build a readable list of matched patterns for the block reason. */
+export function matchReason(path: string): string {
+  const matched = SECRET_FILE_PATTERNS
+    .filter((p) => p.test(path))
+    .map((p) => p.source);
+  return matched.length > 0 ? `(${matched.join(", ")})` : "(pattern match)";
+}
+
+/**
+ * Tokens that look like a secret file but name a variable namespace in code:
+ * `process.env.X`, `import.meta.env`, `os.environ`, `$env:PATH`. They are removed
+ * before the secret-file patterns run, so searching code for `process.env` is not
+ * mistaken for reading a dotenv file. A genuine `.env` path in the same command
+ * survives the removal and still blocks it.
+ */
+const ENV_NAMESPACE = /\b(?:process|import\.meta|Deno|Bun)\.env\b|\bos\.environ\b|\$env:(?=[A-Za-z_])/g;
+
+/**
+ * The quoted text of `rex -S HOST send ... '<text>'`. Rex types that text into a pane on another
+ * host, so it runs there and cannot read a file on this machine. It is blanked out before the
+ * rules run. A local `rex send` (no `-S`) and every other part of the command are still checked.
+ */
+const REMOTE_REX_MESSAGE =
+  /\brex\s+(?:-[A-Za-z-]+\s+\S+\s+)*-S\s+\S+\s+(?:-[A-Za-z-]+\s+\S+\s+)*send\s+(?:-[A-Za-z-]+\s+\S+\s+)*(?:'[^']*'|"(?:[^"\\$`]|\\.)*")/g;
+
+/**
+ * Every secret-looking path a command mentions.
+ *
+ * Extracted generously on purpose. The rule that uses this is an inversion: rather than
+ * enumerating readers (`cat`, `head`, `awk`, `python3 -c`, `base64`, `tar`, `git show` …) and
+ * losing to whichever one nobody listed, ANY reference to a secret path is refused unless the
+ * command is one of the allowlisted shapes below. Over-extraction costs a blocked command with a
+ * reason the caller can act on; under-extraction costs the secret.
+ *
+ * Splitting on shell metacharacters is what makes the embedded cases land: in
+ * `python3 -c "open('.env').read()"` and `git show HEAD:.env` the split still yields `.env`, which
+ * isSecretPath matches on its own.
+ */
+function secretPathsIn(command: string): string[] {
+  const found = new Set<string>();
+  for (const token of command.split(/[\s'"`|;&()<>=,:\[\]{}$\\]+/)) {
+    if (token.length < 3) continue;
+    if (isSecretPath(token)) found.add(token);
+  }
+  return [...found];
+}
+
+/**
+ * Whether a command only NAMES a secret path rather than reading it.
+ *
+ * `printf 'env_file: .env\n' > compose.yml` writes a compose service that references the file; it
+ * never opens it. Refusing that would obstruct ordinary config work while protecting nothing, and
+ * the existing extension test encodes it as an allowed case.
+ *
+ * The exemption is deliberately narrow, because quoting alone proves nothing — an inline script
+ * reads a quoted path (`python3 -c "open('.env').read()"`). It needs both a quoted path AND a verb
+ * that only ever writes text, and `grep -n TOKEN .env` still blocks because there the path is bare.
+ */
+function onlyMentionsSecretPath(command: string, probe: string): boolean {
+  const firstWord = (command.trim().split(/[\s;|&(]+/)[0] ?? "").toLowerCase();
+  if (firstWord !== "printf" && firstWord !== "echo") return false;
+  return /['"][^'"]*\.(?:env|secrets?)(?:\.[A-Za-z0-9_.-]+)?[^'"]*['"]/.test(probe);
+}
+
+export function isSecretReadCommand(command: string): { blocked: boolean; reason?: string } {
+  // The command as it should be judged: namespaces that merely contain "env" are
+  // blanked out first, so `rg process.env` is not a read of `.env`.
+  const probe = command.replace(REMOTE_REX_MESSAGE, "rex send REMOTE_MESSAGE").replace(ENV_NAMESPACE, "ENV_NAMESPACE");
+
+  // Allow `source` — it loads vars into env without printing them
+  if (/^(\s*source\s+|\s*\.\s+)[^\n&|;]*\.(env|secrets?)\b/.test(command)) {
+    // But still check if the same command also tries to cat/grep the file
+    for (const pattern of SECRET_BASH_PATTERNS) {
+      if (pattern.test(probe)) {
+        return { blocked: true, reason: `matches secret-read pattern: ${pattern.source}` };
+      }
+    }
+    return { blocked: false };
+  }
+
+  // Allow `export` — setting vars is not reading
+  if (/^\s*export\s+[A-Za-z_][A-Za-z0-9_]*=/.test(command)) {
+    return { blocked: false };
+  }
+
+  // Allow `bw unlock` (sets session, doesn't read secrets)
+  if (/^\s*bw\s+unlock\b/.test(command)) {
+    return { blocked: false };
+  }
+
+  // Allow `bw encode` / `bw generate`
+  if (/^\s*bw\s+(encode|generate)\b/.test(command)) {
+    return { blocked: false };
+  }
+
+  // Check against known secret-leaking patterns
+  for (const pattern of SECRET_BASH_PATTERNS) {
+    if (pattern.test(probe)) {
+      return { blocked: true, reason: `matches secret-read pattern: ${pattern.source}` };
+    }
+  }
+
+  // The inversion. The blocklist above only knows the readers somebody thought of, and shell
+  // indirection is unbounded — a pipe to base64, an inline script, a copy to a temporary file all
+  // read the file without matching any of it. So anything that names a secret path and is not one
+  // of the allowlisted shapes above is refused, whether or not a pattern recognises the reader.
+  // Run against `probe`, not `command`: `process.env` ends in `.env` and would otherwise be refused
+  // as a secret file, which is precisely the false positive ENV_NAMESPACE exists to prevent.
+  const referenced = secretPathsIn(probe);
+  if (referenced.length > 0 && !onlyMentionsSecretPath(command, probe)) {
+    return {
+      blocked: true,
+      reason:
+        `references a secret file (${referenced.join(", ")}). Known readers are blocked by name, but ` +
+        `the reader here was not recognised — so it is refused rather than allowed`,
+    };
+  }
+
+  return { blocked: false };
+}

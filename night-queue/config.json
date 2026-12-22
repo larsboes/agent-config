@@ -1,0 +1,5 @@
+{
+  "window": ["02:00", "06:00"],
+  "window_overrides": {},
+  "idle_minutes": 20
+}

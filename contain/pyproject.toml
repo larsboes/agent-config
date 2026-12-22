@@ -1,0 +1,9 @@
+[project]
+name = "contain"
+version = "0.1.0"
+description = "Zero-daemon macOS Seatbelt and loopback egress proxy containment for coding agents"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+contain = "cli:main"

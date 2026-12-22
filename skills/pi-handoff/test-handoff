@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+handoff="$(cd "$(dirname "$0")" && pwd)/handoff"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+export PI_HANDOFF_HOME="$tmp/state" REX_SESSION=test-session REX_BLOCK=test-parent
+export PATH="$tmp/bin:$PATH"
+mkdir "$tmp/bin" "$tmp/repo"
+
+cat > "$tmp/bin/rex" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  split) printf '{"block_ids":["test-child"]}\n' ;;
+  block) exit 0 ;;
+  *) exit 1 ;;
+esac
+SH
+cat > "$tmp/bin/uv" <<'SH'
+#!/usr/bin/env bash
+[[ "$*" == "sync --frozen" ]] || exit 1
+touch setup-ran
+SH
+chmod +x "$tmp/bin/rex" "$tmp/bin/uv"
+
+git -C "$tmp/repo" init -q -b main
+touch "$tmp/repo/uv.lock" "$tmp/prompt.md"
+git -C "$tmp/repo" add uv.lock
+git -C "$tmp/repo" -c user.name=Fixture -c user.email=fixture@example.invalid \
+  -c commit.gpgsign=false commit -qm fixture
+
+"$handoff" start default "$tmp/prompt.md" --repo "$tmp/repo"
+[[ ! -e "$tmp/repo-default/setup-ran" ]]
+"$handoff" start opt-in "$tmp/prompt.md" --repo "$tmp/repo" --setup auto
+[[ -f "$tmp/repo-opt-in/setup-ran" ]]
+[[ ! -e "$tmp/repo/setup-ran" ]]
+
+status="$PI_HANDOFF_HOME/default/status.json"
+printf '%s\n' '{"state":"idle","at":"9999-01-01T00:00:00.000Z","turns":0}' > "$status"
+rc=0
+"$handoff" wait default 1 > /dev/null 2>&1 || rc=$?
+[[ "$rc" == 124 ]]
+printf '%s\n' '{"state":"idle","at":"9999-01-01T00:00:00.000Z","turns":1}' > "$status"
+"$handoff" wait default 5 > /dev/null
+
+# Review mode: no worktree created, repo untouched, clean removes only state
+"$handoff" review rev-check "$tmp/prompt.md" --repo "$tmp/repo"
+[[ ! -e "$tmp/repo-rev-check" ]]
+[[ "$(cat "$PI_HANDOFF_HOME/rev-check/mode")" == "review" ]]
+grep -q "review mode" <<<"$("$handoff" status rev-check)"
+"$handoff" clean rev-check
+[[ ! -e "$PI_HANDOFF_HOME/rev-check" ]]
+[[ -d "$tmp/repo/.git" ]]
+
+printf '%s\n' 'PASS: dependency setup opt-in, parent untouched, wait requires a completed turn, review mode read-only'

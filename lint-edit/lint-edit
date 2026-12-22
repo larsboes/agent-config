@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Lint one file right after an agent edits it, so the agent fixes findings in the same turn.
+
+  lint-edit file PATH   print findings, exit 1 if any (Pi's pi/lint-edit.ts calls this)
+  lint-edit claude      read a Claude Code PostToolUse event on stdin; print
+                        {"decision": "block", "reason": ...} when the edited file has findings
+
+Only files inside a git repository are linted. The linters and their configs are the repo's own
+(ruff.toml, _typos.toml); LINTERS maps a file to its checks. A missing linter is skipped.
+"""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+TIMEOUT = 20
+MAX_OUTPUT = 4000
+
+
+def is_shell(path):
+    if path.suffix in (".sh", ".bash", ".zsh"):
+        return True
+    try:
+        with path.open("rb") as f:
+            first = f.readline(80)
+    except OSError:
+        return False
+    return (
+        path.suffix == "" and first.startswith(b"#!") and b"sh" in first.split(b"/")[-1]
+    )
+
+
+# (applies to the file, command). The command gets the file path appended.
+LINTERS = (
+    (
+        lambda p: p.suffix == ".py",
+        [
+            "uvx",
+            "--quiet",
+            "ruff",
+            "check",
+            "--quiet",
+            "--no-fix",
+            "--output-format=concise",
+        ],
+    ),
+    (lambda p: is_shell(p) and p.suffix != ".zsh", ["shellcheck", "--format=gcc"]),
+    (
+        lambda p: ".github/workflows" in p.as_posix() and p.suffix in (".yml", ".yaml"),
+        ["actionlint"],
+    ),
+    (
+        lambda p: p.suffix not in (".lock", ".svg", ".png", ".jpg", ".pdf"),
+        ["typos", "--format=brief"],
+    ),
+)
+
+
+def repo_root(path):
+    result = subprocess.run(
+        ["git", "-C", str(path.parent), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+    )
+    return Path(result.stdout.strip()) if result.returncode == 0 else None
+
+
+def findings(path):
+    """Linter output for one file, or "" when it is clean or not in a git repository."""
+    path = Path(path).resolve()
+    root = path.is_file() and repo_root(path)
+    if not root:
+        return ""
+    out = []
+    for applies, command in LINTERS:
+        if not applies(path) or not shutil.which(command[0]):
+            continue
+        try:
+            result = subprocess.run(
+                [*command, str(path)],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            continue
+        text = (result.stdout + result.stderr).strip()
+        if result.returncode and text:
+            name = command[2] if command[0] == "uvx" else command[0]
+            out.append(f"{name}:\n{text}")
+    return "\n\n".join(out)[:MAX_OUTPUT]
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    if mode == "file" and len(sys.argv) == 3:
+        text = findings(sys.argv[2])
+        if text:
+            print(text)
+        return 1 if text else 0
+    if mode == "claude":
+        event = json.load(sys.stdin)
+        path = (event.get("tool_input") or {}).get("file_path")
+        text = path and findings(path)
+        if text:
+            print(
+                json.dumps(
+                    {
+                        "decision": "block",
+                        "reason": f"lint-edit found problems in {path}. Fix them:\n{text}",
+                    }
+                )
+            )
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

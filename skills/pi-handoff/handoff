@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+# Run a pi session in a Rex pane beside the caller, on its own git worktree, and report when it
+# waits for input. Usage: see SKILL.md next to this file.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+extension="$(cd "$here/../../pi" && pwd)/handoff-status.ts"
+rules="$here/handoff-rules.md"
+review_rules="$here/review-rules.md"
+state_root="${PI_HANDOFF_HOME:-$HOME/.cache/pi-handoff}"
+
+die() { printf 'handoff: %s\n' "$*" >&2; exit 1; }
+stamp() { python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"))'; }
+dir_of() { [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || die "name must be lowercase letters, digits, and hyphens"; printf '%s/%s' "$state_root" "$1"; }
+
+# Resolve newer Rex environments that only export the invoking block. Never use the focused pane.
+verified_rex_session() {
+  [[ -n "${REX_BLOCK:-}" ]] || die "requires REX_BLOCK (run inside Rex)"
+  rex --autostart=false whoami --json | python3 -c '
+import json, sys
+identity = json.load(sys.stdin)
+session = identity.get("session_id")
+if identity.get("block_id") != sys.argv[1] or not isinstance(session, str) or not session.strip():
+    sys.exit("Rex did not verify the caller block and its session")
+print(session)
+' "$REX_BLOCK" || die "cannot verify Rex context"
+}
+
+# Install dependencies in a fresh worktree only when requested.
+run_setup() {
+  local dir="$1" setup="$2"
+  [[ "$setup" == none ]] && return 0
+  if [[ "$setup" == auto ]]; then
+    if [[ -f "$dir/bun.lock" || -f "$dir/bun.lockb" ]]; then setup="bun install --frozen-lockfile"
+    elif [[ -f "$dir/pnpm-lock.yaml" ]]; then setup="pnpm install --frozen-lockfile"
+    elif [[ -f "$dir/package-lock.json" ]]; then setup="npm ci"
+    elif [[ -f "$dir/uv.lock" ]]; then setup="uv sync --frozen"
+    elif [[ -f "$dir/Cargo.lock" ]]; then setup="cargo fetch --locked"
+    else return 0
+    fi
+  fi
+  printf 'setup in %s: %s\n' "$dir" "$setup"
+  (cd "$dir" && sh -c "$setup") >"$(dir_of "$name")/setup.log" 2>&1
+}
+
+cmd_start() {
+  local name="" prompt="" repo="$PWD" base="main" model="" thinking="" setup="none" control=false
+  local rex_session="${REX_SESSION:-}" worktree_stdout=1
+  name="${1:-}"; prompt="${2:-}"; shift 2 || die "usage: handoff start NAME PROMPT_FILE [--repo DIR] [--base REF] [--model M] [--thinking L] [--setup auto|CMD|none] [--control]"
+  while (($#)); do
+    case "$1" in
+      --repo) repo="$2"; shift 2 ;;
+      --base) base="$2"; shift 2 ;;
+      --model) model="$2"; shift 2 ;;
+      --thinking) thinking="$2"; shift 2 ;;
+      --setup) setup="$2"; shift 2 ;;
+      --control) control=true; shift ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  [[ -f "$prompt" ]] || die "prompt file not found: $prompt"
+  if "$control"; then
+    [[ "$setup" == none ]] || die "--control requires --setup none"
+    worktree_stdout=2 # Reserve stdout for the launch record even if a checkout hook prints.
+    rex_session="$(verified_rex_session)" || exit 1
+    base="$(git -C "$repo" rev-parse --verify --end-of-options "$base^{commit}")" || die "base is not a commit"
+    (umask 077; mkdir -p "$state_root")
+    state_root="$(cd "$state_root" && pwd -P)"
+    python3 -c 'import os, sys; s = os.stat(sys.argv[1]); sys.exit(s.st_uid != os.getuid() or bool(s.st_mode & 0o022))' \
+      "$state_root" || die "control state root must be owned by you and not group/world-writable"
+  else
+    [[ -n "${REX_BLOCK:-}" ]] || die "requires REX_BLOCK (run inside Rex)"
+    [[ -n "$rex_session" ]] || rex_session="$(verified_rex_session)" || exit 1
+  fi
+  local dir; dir="$(dir_of "$name")"
+  [[ ! -e "$dir" ]] || die "handoff $name exists; run 'handoff clean $name' first"
+  repo="$(git -C "$repo" rev-parse --show-toplevel)"
+  local worktree="${repo}-${name}" branch="handoff/${name}"
+  [[ ! -e "$worktree" ]] || die "worktree path exists: $worktree"
+
+  mkdir -p "$state_root"
+  mkdir -m 700 "$dir"
+  cp "$prompt" "$dir/prompt.md"
+  git -C "$repo" worktree add -q -b "$branch" "$worktree" "$base" >&"$worktree_stdout"
+  run_setup "$worktree" "$setup" || die "setup failed in $worktree; see $dir/setup.log"
+  local session; session="$(uuidgen | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+  local args=(pi -e "$extension" --append-system-prompt "$rules" --session-id "$session" -n "handoff-$name")
+  [[ -n "$model" ]] && args+=(--model "$model")
+  [[ -n "$thinking" ]] && args+=(--thinking "$thinking")
+  local kickoff="Do the task in the attached file. Work only in this directory."
+  local worker_env=(PI_HANDOFF_STATUS="$dir/status.json")
+  local rex_cmd=(rex)
+  if "$control"; then
+    args+=(-e "$(dirname "$extension")/rex-handoff/worker.ts")
+    worker_env+=(PI_HANDOFF_CONTROL_SESSION="$session")
+    kickoff+=$'\n'"[rex-handoff:$session]"
+    rex_cmd+=(--autostart=false)
+  fi
+  args+=("@$dir/prompt.md" "$kickoff")
+
+  stamp > "$dir/sent_at"
+  local block
+  block="$("${rex_cmd[@]}" split -s "$rex_session" -b "$REX_BLOCK" --split=right --focus=false --keep-open \
+    --label "pi $name" -c "$worktree" --json -- \
+    env "${worker_env[@]}" "${args[@]}" |
+    python3 -c '
+import json, sys
+result = json.load(sys.stdin)
+if sys.argv[1] == "true":
+    blocks = result.get("block_ids")
+    if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], str) or not blocks[0] or blocks[0] == sys.argv[2]:
+        sys.exit("Rex did not return one new block ID")
+    print(blocks[0])
+else:
+    print(result.get("block_id") or result["block_ids"][0])
+' "$control" "$REX_BLOCK")"
+  printf '%s\n' "$block" > "$dir/block"
+  printf '%s\n' "$worktree" > "$dir/worktree"
+  printf '%s\n' "$repo" > "$dir/repo"
+  printf '%s\n' "$session" > "$dir/session"
+  printf '%s\n' "$rex_session" > "$dir/rex_session"
+  printf 'implement\n' > "$dir/mode"
+  if "$control"; then
+    python3 -c 'import json, sys; print(json.dumps(dict(zip(("name", "blockId", "worktree", "branch", "receipt"), sys.argv[1:]))))' \
+      "$name" "$block" "$worktree" "$branch" "$session"
+  else
+    printf 'started %s: block %s, worktree %s, branch %s\n' "$name" "$block" "$worktree" "$branch"
+  fi
+}
+
+# Launch a read-only pi reviewer in a visible Rex pane pointed at the current checkout (sees uncommitted diff).
+cmd_review() {
+  local name="" prompt="" repo="$PWD" model="" thinking=""
+  local rex_session="${REX_SESSION:-}"
+  name="${1:-}"; prompt="${2:-}"; shift 2 || die "usage: handoff review NAME PROMPT_FILE [--repo DIR] [--model M] [--thinking L]"
+  while (($#)); do
+    case "$1" in
+      --repo) repo="$2"; shift 2 ;;
+      --model) model="$2"; shift 2 ;;
+      --thinking) thinking="$2"; shift 2 ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  [[ -f "$prompt" ]] || die "prompt file not found: $prompt"
+  [[ -n "${REX_BLOCK:-}" ]] || die "requires REX_BLOCK (run inside Rex)"
+  [[ -n "$rex_session" ]] || rex_session="$(verified_rex_session)" || exit 1
+  local dir; dir="$(dir_of "$name")"
+  [[ ! -e "$dir" ]] || die "handoff $name exists; run 'handoff clean $name' first"
+  repo="$(git -C "$repo" rev-parse --show-toplevel)"
+
+  mkdir -p "$state_root"
+  mkdir -m 700 "$dir"
+  cp "$prompt" "$dir/prompt.md"
+  local session; session="$(uuidgen | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+  local args=(pi -e "$extension" --append-system-prompt "$review_rules" --session-id "$session" -n "review-$name")
+  [[ -n "$model" ]] && args+=(--model "$model")
+  [[ -n "$thinking" ]] && args+=(--thinking "$thinking")
+  local kickoff="Perform the read-only review in the attached file. Do not edit any files."
+  args+=("@$dir/prompt.md" "$kickoff")
+
+  stamp > "$dir/sent_at"
+  local block
+  block="$(rex split -s "$rex_session" -b "$REX_BLOCK" --split=right --focus=false --keep-open \
+    --label "review $name" -c "$repo" --json -- \
+    env PI_HANDOFF_STATUS="$dir/status.json" "${args[@]}" |
+    python3 -c 'import json, sys; r = json.load(sys.stdin); print(r.get("block_id") or r["block_ids"][0])')"
+  printf '%s\n' "$block" > "$dir/block"
+  printf '%s\n' "$repo" > "$dir/worktree"
+  printf '%s\n' "$repo" > "$dir/repo"
+  printf '%s\n' "$session" > "$dir/session"
+  printf '%s\n' "$rex_session" > "$dir/rex_session"
+  printf 'review\n' > "$dir/mode"
+  printf 'started review %s: block %s, repo %s (read-only)\n' "$name" "$block" "$repo"
+}
+
+# Wait on the same status records for a single run or an explicit group. Never send input.
+wait_for_states() {
+  local format="$1" timeout="$2" name dir; shift 2
+  local dirs=()
+  [[ "$timeout" =~ ^[0-9]+$ ]] || die "wait deadline must be a nonnegative number of seconds"
+  for name in "$@"; do
+    dir="$(dir_of "$name")"
+    [[ -f "$dir/sent_at" ]] || die "no handoff named $name"
+    dirs+=("$dir")
+  done
+  python3 - "$format" "$timeout" "${dirs[@]}" <<'PY'
+import json, sys, time
+from pathlib import Path
+
+format, timeout, *dirs = sys.argv[1:]
+runs = [(Path(d), (Path(d) / "sent_at").read_text().strip()) for d in dirs]
+deadline = time.monotonic() + int(timeout)
+while (remaining := deadline - time.monotonic()) > 0:
+    ready = []
+    for directory, sent in runs:
+        try:
+            raw = (directory / "status.json").read_text()
+        except FileNotFoundError:
+            continue
+        status = json.loads(raw)
+        state = status["state"]
+        # Prompts can predate a send; don't mask one with another worker's completion.
+        if state == "prompt":
+            ready.append((0, 2, directory.name, status, raw))
+        elif status["at"] > sent:
+            if state == "aborted":
+                ready.append((1, 3, directory.name, status, raw))
+            elif state == "idle" and status["turns"] > 0:
+                ready.append((2, 0, directory.name, status, raw))
+    if ready:
+        _, code, name, status, raw = min(ready, key=lambda result: result[0])
+        if format == "full":
+            print(raw)
+        else:
+            print(json.dumps({"name": name, "state": status["state"], "at": status["at"]}))
+        sys.exit(code)
+    time.sleep(min(5, remaining))
+names = ", ".join(d.name for d, _ in runs)
+print(f"handoff: {names} still busy after {timeout}s", file=sys.stderr)
+sys.exit(124)
+PY
+}
+
+# Exit 0 = idle, 2 = waiting on a dialog, 3 = aborted, 124 = timeout.
+cmd_wait() {
+  local name="${1:?usage: handoff wait NAME [SECONDS]}"
+  wait_for_states full "${2:-1800}" "$name"
+}
+
+cmd_wait_any() {
+  [[ "$#" -ge 2 ]] || die "usage: handoff wait-any SECONDS NAME [NAME ...]"
+  local timeout="$1"; shift
+  wait_for_states brief "$timeout" "$@"
+}
+
+session_of() {
+  local dir="$1"
+  if [[ -f "$dir/rex_session" ]]; then cat "$dir/rex_session"
+  elif [[ -n "${REX_SESSION:-}" ]]; then printf '%s' "$REX_SESSION"
+  else die "REX_SESSION not set and no saved rex_session in $dir"
+  fi
+}
+
+# Type one line into pi. Put longer follow-ups in a file and send "Read and follow FILE".
+cmd_send() {
+  local name="${1:?usage: handoff send NAME TEXT}" text="${2:?usage: handoff send NAME TEXT}"
+  local dir; dir="$(dir_of "$name")"
+  local rex_session; rex_session="$(session_of "$dir")"
+  [[ "$text" != *$'\n'* ]] || die "send one line; write longer text to a file and reference it"
+  stamp > "$dir/sent_at"
+  rex send -s "$rex_session" -b "$(cat "$dir/block")" "$text"
+  rex send-key -s "$rex_session" -b "$(cat "$dir/block")" enter
+}
+
+# Show pi's state and what it changed on its branch.
+cmd_status() {
+  local name="${1:?usage: handoff status NAME}"
+  local dir; dir="$(dir_of "$name")"
+  local worktree mode="implement"
+  worktree="$(cat "$dir/worktree")"
+  [[ -f "$dir/mode" ]] && mode="$(cat "$dir/mode")"
+  if [[ -f "$dir/status.json" ]]; then cat "$dir/status.json"; echo; else echo '{"state": "starting"}'; fi
+  if [[ "$mode" == "review" ]]; then
+    echo "--- review mode (read-only by prompt rules on $worktree)"
+    return 0
+  fi
+  echo "--- commits on handoff/$name"
+  git -C "$worktree" log --oneline "$(git -C "$worktree" merge-base HEAD main)..HEAD" || true
+  echo "--- uncommitted"
+  git -C "$worktree" status --short
+}
+
+# Read the pane, for dialogs the status file cannot describe.
+cmd_screen() {
+  local name="${1:?usage: handoff screen NAME}"
+  local dir; dir="$(dir_of "$name")"
+  local rex_session; rex_session="$(session_of "$dir")"
+  rex capture -s "$rex_session" -b "$(cat "$dir/block")" --trim | tail -n "${2:-40}"
+}
+
+# Close the pane and remove the worktree and state. The branch stays until it is merged or deleted.
+cmd_clean() {
+  local name="${1:?usage: handoff clean NAME}"
+  local dir; dir="$(dir_of "$name")"
+  [[ -d "$dir" ]] || die "no handoff named $name"
+  local worktree repo mode="implement" rex_session
+  worktree="$(cat "$dir/worktree")"; repo="$(cat "$dir/repo")"
+  rex_session="$(session_of "$dir")"
+  [[ -f "$dir/mode" ]] && mode="$(cat "$dir/mode")"
+  rex block close -s "$rex_session" "$(cat "$dir/block")" 2>/dev/null || true
+  if [[ "$mode" == "review" ]]; then
+    rm -rf "$dir"
+    printf 'cleaned review %s (repo untouched)\n' "$name"
+    return 0
+  fi
+  if [[ -n "$(git -C "$worktree" status --porcelain 2>/dev/null)" ]]; then
+    die "worktree $worktree has uncommitted changes; commit or discard them first"
+  fi
+  git -C "$repo" worktree remove "$worktree"
+  rm -rf "$dir"
+  printf 'cleaned %s; branch handoff/%s kept\n' "$name" "$name"
+}
+
+case "${1:-}" in
+  start|review|wait|send|status|screen|clean) sub="$1"; shift; "cmd_$sub" "$@" ;;
+  wait-any) shift; cmd_wait_any "$@" ;;
+  *) die "usage: handoff {start|review|wait|wait-any|send|status|screen|clean} ..." ;;
+esac

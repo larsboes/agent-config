@@ -1,0 +1,4 @@
+# Command prefixes that night-queue may run in any worktree of the repository my-app.
+# One prefix per line, split like a shell would. Arguments after the prefix are allowed.
+npm test
+npm run build

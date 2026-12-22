@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Tell an agent to run the persist check when its session nears a context or quota limit.
+
+Each subcommand reads the agent's hook or status-line JSON on stdin. Thresholds and the
+message are in persist-check.json. The agent asks once per crossed threshold and session;
+a context reading that falls below the threshold (after compaction) re-arms it.
+
+Session start: in a git repo with a docs/ folder, the agent gets the open docs notes with
+their status and `next:` line, and the script records the working tree for the docs check.
+
+Docs check: in a git repo with a docs/ folder, the first call of a session records the
+working tree. When files changed since then and no Markdown file did, the agent gets the docs
+message once. A later Markdown change re-arms it.
+
+  claude-start       Claude Code SessionStart hook: project state as additionalContext
+  agy-start          Antigravity SessionStart hook: the same as an injected system message
+  start              Generic: stdin {"agent", "session", "cwd"}, prints {"context"}; used by Pi
+  claude-statusline  Claude Code statusLine: record context and quota use, print a status line
+  claude-stop        Claude Code Stop hook: block the stop once per crossed threshold
+  agy-stop           Antigravity Stop hook: same, with quota from `agy usage`
+  check              Generic: stdin {"agent", "session", "cwd", "readings": [...]}, used by Pi
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CONFIG = json.loads((HERE / "persist-check.json").read_text())
+STATE_DIR = Path(os.environ.get("PERSIST_CHECK_STATE_DIR", Path.home() / ".cache/agent-config/persist-check"))
+AGY_USAGE_TTL_SECONDS = 300
+DOCS_LISTED = 5
+START_LISTED = 10
+CLOSED = {"done", "complete", "archived", "dropped"}
+LIMITS = {"context": CONFIG["context_percent"], "quota": CONFIG["quota_percent"]}
+
+
+def state_file(agent, session):
+    return STATE_DIR / f"{agent}-{re.sub(r'[^A-Za-z0-9_.-]', '_', session or 'unknown')}.json"
+
+
+def load(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save(path, state):
+    """Write state atomically. Each call uses its own temp file, because the start hook and
+    the status line can write the same session file at the same time."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(state))
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def due(state, readings):
+    """Return the labels of thresholds crossed since the last ask; record them in state.
+
+    A reading is {"key", "label", "kind": "context"|"quota", "percent"}. Quota keys include
+    the window's reset time, so a new window asks again.
+    """
+    asked = set(state.get("asked", []))
+    reasons = []
+    for r in readings:
+        percent = r.get("percent")
+        if percent is None:
+            continue
+        if percent < LIMITS[r["kind"]]:
+            asked.discard(r["key"])
+        elif r["key"] not in asked:
+            asked.add(r["key"])
+            reasons.append(f"{r['label']} at {percent:.0f}%")
+    state["asked"] = sorted(asked)
+    return reasons
+
+
+def message(reasons):
+    return CONFIG["message"].format(reasons=", ".join(reasons))
+
+
+# Docs check ----------------------------------------------------------------
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=10)
+
+
+def fingerprint(path):
+    try:
+        st = path.stat()
+    except OSError:
+        return "gone"
+    return f"{st.st_mtime_ns}:{st.st_size}"
+
+
+def repo_snapshot(cwd):
+    """Return {"root", "head", "files": {path: fingerprint}} for a git repo with docs/, else None."""
+    if not cwd:
+        return None
+    try:
+        top = git(cwd, "rev-parse", "--show-toplevel")
+        if top.returncode:
+            return None
+        root = Path(top.stdout.strip())
+        if not (root / "docs").is_dir():
+            return None
+        head = git(root, "rev-parse", "--verify", "-q", "HEAD").stdout.strip()
+        out = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    files, entries = {}, iter(out.split("\0"))
+    for entry in entries:
+        if not entry:
+            continue
+        if "R" in entry[:2] or "C" in entry[:2]:
+            next(entries, None)  # -z puts the source path of a rename or copy in its own entry
+        files[entry[3:]] = fingerprint(root / entry[3:])
+    return {"root": str(root), "head": head, "files": files}
+
+
+def changed_paths(base, now):
+    paths = {p for p in base["files"].keys() | now["files"].keys()
+             if base["files"].get(p) != now["files"].get(p)}
+    if base["head"] and base["head"] != now["head"]:
+        paths |= set(git(now["root"], "diff", "--name-only", base["head"], now["head"]).stdout.splitlines())
+    return paths
+
+
+def docs_due(state, cwd):
+    """Return the docs message when files changed since the baseline and no Markdown did."""
+    now = repo_snapshot(cwd)
+    if now is None:
+        return None
+    base = state.get("docs")
+    if not base or base.get("root") != now["root"]:
+        state["docs"], state["docs_nudged"] = now, False
+        return None
+    changed = changed_paths(base, now)
+    if any(p.endswith(".md") for p in changed):
+        state["docs"], state["docs_nudged"] = now, False
+        return None
+    if not changed or state.get("docs_nudged"):
+        return None
+    state["docs"], state["docs_nudged"] = now, True
+    names = sorted(changed)
+    files = ", ".join(names[:DOCS_LISTED]) + (f" and {len(names) - DOCS_LISTED} more"
+                                               if len(names) > DOCS_LISTED else "")
+    return CONFIG["docs_message"].format(repo=Path(now["root"]).name, files=files)
+
+
+def frontmatter(path):
+    """Return the top-level `key: value` pairs of a note's YAML front matter."""
+    try:
+        lines = path.read_text().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return {}
+    if not lines or lines[0] != "---":
+        return {}
+    fields = {}
+    for line in lines[1:]:
+        if line == "---":
+            break
+        match = re.match(r"([A-Za-z_]+):\s*(.*)$", line)
+        if match:
+            fields[match[1]] = match[2].strip().strip('"')
+    return fields
+
+
+def project_state(root):
+    """Open docs notes with a `next:` line, by priority, as a short Markdown list."""
+    notes = []
+    for path in Path(root, "docs").rglob("*.md"):
+        meta = frontmatter(path)
+        if meta.get("next") and meta.get("status", "") not in CLOSED:
+            priority = int(meta["priority"]) if meta.get("priority", "").isdigit() else 9
+            notes.append((priority, str(path.relative_to(root)), meta))
+    if not notes:
+        return None
+    rows = [f"- {rel} ({meta.get('status', 'no status')}): next: {meta['next']}"
+            for _, rel, meta in sorted(notes, key=lambda n: n[:2])[:START_LISTED]]
+    return CONFIG["start_message"].format(repo=Path(root).name, notes="\n".join(rows))
+
+
+def start(agent, session, cwd):
+    """Record the docs baseline for a session; return the project state to inject, or None."""
+    path = state_file(agent, session)
+    state = load(path)
+    if "docs" not in state:
+        docs_due(state, cwd)
+    save(path, state)
+    snapshot = state.get("docs")
+    return project_state(snapshot["root"]) if snapshot else None
+
+
+def check(agent, session, readings, cwd=None):
+    """Record readings for a session; return the message to inject, or None."""
+    path = state_file(agent, session)
+    state = load(path)
+    reasons = due(state, readings)
+    texts = [message(reasons)] if reasons else []
+    docs = docs_due(state, cwd)
+    save(path, state)
+    return "\n\n".join(texts + ([docs] if docs else [])) or None
+
+
+# Claude Code ---------------------------------------------------------------
+
+def claude_readings(status):
+    readings = [{"key": "context", "label": "context", "kind": "context",
+                 "percent": (status.get("context_window") or {}).get("used_percentage")}]
+    for name, label in (("five_hour", "5-hour quota"), ("seven_day", "7-day quota")):
+        window = (status.get("rate_limits") or {}).get(name) or {}
+        readings.append({"key": f"{name}:{window.get('resets_at')}", "label": label,
+                         "kind": "quota", "percent": window.get("used_percentage")})
+    return readings
+
+
+def claude_statusline(status):
+    readings = claude_readings(status)
+    path = state_file("claude", status.get("session_id"))
+    state = load(path)
+    state["readings"] = readings
+    save(path, state)
+    short = {"context": "ctx", "5-hour quota": "5h", "7-day quota": "7d"}
+    parts = [f"{short[r['label']]} {r['percent']:.0f}%" for r in readings if r["percent"] is not None]
+    model = (status.get("model") or {}).get("display_name")
+    return " · ".join(([model] if model else []) + parts)
+
+
+def claude_start(hook):
+    text = start("claude", hook.get("session_id"), hook.get("cwd"))
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}} if text else None
+
+
+def claude_stop(hook):
+    if hook.get("stop_hook_active"):
+        return None
+    session = hook.get("session_id")
+    text = check("claude", session, load(state_file("claude", session)).get("readings", []), hook.get("cwd"))
+    return {"decision": "block", "reason": text} if text else None
+
+
+# Antigravity ---------------------------------------------------------------
+
+def agy_usage_rows():
+    """Rows of `agy usage`: (group, label, remaining percent, resets), cached for a few minutes."""
+    cache = STATE_DIR / "agy-usage.json"
+    cached = load(cache)
+    if time.time() - cached.get("fetched_at", 0) < AGY_USAGE_TTL_SECONDS:
+        return cached["rows"]
+    out = subprocess.run(["agy", "usage"], capture_output=True, text=True, timeout=20).stdout
+    rows = [line.split("\t") for line in out.splitlines() if line.count("\t") >= 2]
+    save(cache, {"fetched_at": time.time(), "rows": rows})
+    return rows
+
+
+def agy_readings(model_name, rows):
+    model = (model_name or "").lower()
+    wanted = ("gemini" if "gemini" in model else
+              "claude" if "claude" in model or "gpt" in model else "")
+    readings = []
+    for row in rows:
+        group, label, remaining = row[0], row[1], row[2]
+        resets = row[3] if len(row) > 3 else ""
+        if wanted and wanted not in group.lower():
+            continue
+        match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)%\s*", remaining)
+        if not match:
+            continue
+        readings.append({"key": f"{group}:{label}:{resets}",
+                         "label": f"{group} {label.replace(' Remaining', '').lower()}",
+                         "kind": "quota", "percent": 100 - float(match.group(1))})
+    return readings
+
+
+def agy_stop(hook):
+    if hook.get("continuationActive") or hook.get("terminationReason") != "NO_TOOL_CALL":
+        return None
+    try:
+        rows = agy_usage_rows()
+    except (OSError, subprocess.SubprocessError):
+        rows = []
+    text = check("agy", hook.get("conversationId"), agy_readings(hook.get("modelName"), rows), hook.get("cwd"))
+    return {"decision": "continue", "reason": text} if text else None
+
+
+def agy_start(hook):
+    cwd = hook.get("cwd") or next(iter(hook.get("workspacePaths") or []), None)
+    text = start("agy", hook.get("conversationId"), cwd)
+    return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else None
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ""
+    payload = json.loads(sys.stdin.read() or "{}")
+    if command == "claude-statusline":
+        print(claude_statusline(payload))
+        return 0
+    if command == "claude-start":
+        result = claude_start(payload)
+    elif command == "agy-start":
+        result = agy_start(payload)
+    elif command == "start":
+        text = start(payload["agent"], payload.get("session"), payload.get("cwd"))
+        result = {"context": text} if text else None
+    elif command == "claude-stop":
+        result = claude_stop(payload)
+    elif command == "agy-stop":
+        result = agy_stop(payload)
+    elif command == "check":
+        text = check(payload["agent"], payload.get("session"), payload.get("readings", []), payload.get("cwd"))
+        result = {"message": text} if text else None
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    if result:
+        print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Mine the owner's Pi and Claude Code session logs for evidence about the agent setup.
+
+  session-review [--days N] [--min-sessions N] [--json]
+
+The report has three parts:
+- Skill use: how often each installed skill was loaded, and which were never loaded.
+- Corrections: owner messages that correct the agent, grouped by their most frequent phrases.
+- Repeats: phrases the owner typed in several sessions. A repeat is a candidate for a prompt
+  rule or a skill.
+
+It reads only local files and prints to stdout. The output quotes private messages: do not
+commit it. Copy only the pattern and a short quote into a proposal. Sources: SOURCES.
+"""
+
+import argparse
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import re
+import sys
+
+HOME = Path.home()
+SOURCES = {
+    "pi": HOME / ".pi/agent/sessions",
+    "claude": HOME / ".claude/projects",
+}
+SKILL_ROOTS = (HOME / ".claude/skills", HOME / ".agents/skills")
+SKILL_PATH = re.compile(r"skills/([A-Za-z0-9_.-]+)/SKILL\.md")
+SKILL_COMMAND = re.compile(r"(?:^|\s)/(?:skill:)?([a-z][a-z0-9-]+)\b")
+# Messages a harness or hook wrote on the owner's behalf, not the owner's own words.
+NOT_TYPED = re.compile(
+    r"^\s*(?:<|\[Request interrupted|Caveat:|Persist check:|This session is being continued|"
+    r"Base directory for this skill)"
+)
+CORRECTION = re.compile(
+    r"^\s*(?:no\b|nope\b|don'?t\b|do not\b|stop\b|never\b|wrong\b|not what\b|i said\b|"
+    r"i told you\b|why did you\b|why are you\b|instead\b|again\b|you forgot\b|you missed\b|"
+    r"nein\b|nicht\b|falsch\b|warum hast\b|wieso\b|nochmal\b)",
+    re.I,
+)
+WORD = re.compile(r"[a-zäöüß][a-zäöüß'-]+")
+STOP = set(
+    "the a an and or to of in on for it is this that be with as at by from i you we me my your "
+    "can do just also all so if then not no are was will would should could have has please "
+    "ok okay lets let us what how any some now there here them they its".split()
+)
+NGRAM = 4
+
+
+def typed_texts(entry, agent):
+    """The text the owner typed in one log entry, or nothing."""
+    if agent == "pi":
+        message = entry.get("message") or {}
+        if entry.get("type") != "message" or message.get("role") != "user":
+            return []
+        content = message.get("content")
+    else:
+        if entry.get("type") != "user" or entry.get("isMeta"):
+            return []
+        content = (entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        texts = [content]
+    else:
+        texts = [c.get("text", "") for c in content or [] if c.get("type") == "text"]
+    return [t for t in texts if t.strip() and not NOT_TYPED.match(t)]
+
+
+def skill_loads(entry, agent):
+    """Skill names this entry loaded: a SKILL.md path in a tool call, or Claude's Skill tool."""
+    names = []
+    message = entry.get("message") or {}
+    if message.get("role") != "assistant":
+        return names
+    for block in message.get("content") or []:
+        if not isinstance(block, dict):
+            continue
+        if (
+            agent == "claude"
+            and block.get("type") == "tool_use"
+            and block.get("name") == "Skill"
+        ):
+            names.append(
+                str((block.get("input") or {}).get("skill", "")).split(":")[-1]
+            )
+            continue
+        args = block.get("arguments") if agent == "pi" else block.get("input")
+        if block.get("type") in ("toolCall", "tool_use") and args:
+            names += SKILL_PATH.findall(json.dumps(args))
+    return names
+
+
+# Pasted blocks, code and paths are not the owner's phrasing.
+NOISE = re.compile(
+    r"<pasted_content.*?</pasted_content>|</?pasted_content[^>]*>|```.*?```|`[^`]*`|\S*[/\\~]\S*",
+    re.S,
+)
+
+
+def phrases(text):
+    words = [w for w in WORD.findall(NOISE.sub(" ", text.lower())) if len(w) > 1]
+    grams = {" ".join(words[i : i + NGRAM]) for i in range(len(words) - NGRAM + 1)}
+    return {g for g in grams if sum(w not in STOP for w in g.split()) >= 2}
+
+
+def session_files(days):
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    for agent, root in SOURCES.items():
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*.jsonl"):
+            # Subagent logs hold the parent agent's words, not the owner's.
+            if "subagents" in path.parts:
+                continue
+            if datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) >= cutoff:
+                yield agent, path
+
+
+def installed_skills():
+    return sorted(
+        {
+            p.name
+            for root in SKILL_ROOTS
+            if root.is_dir()
+            for p in root.iterdir()
+            if (p / "SKILL.md").is_file()
+        }
+    )
+
+
+def review(files, installed, min_sessions):
+    loads = Counter()
+    corrections = []
+    phrase_sessions = defaultdict(set)
+    messages = sessions = 0
+    for agent, path in files:
+        sessions += 1
+        session_id = f"{agent}:{path.stem}"
+        with path.open(errors="replace") as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                loads.update(skill_loads(entry, agent))
+                for text in typed_texts(entry, agent):
+                    messages += 1
+                    loads.update(
+                        n for n in SKILL_COMMAND.findall(text) if n in installed
+                    )
+                    if CORRECTION.match(text):
+                        corrections.append(
+                            {
+                                "session": session_id,
+                                "text": " ".join(text.split())[:200],
+                            }
+                        )
+                    for gram in phrases(text):
+                        phrase_sessions[gram].add(session_id)
+    repeats = sorted(
+        ((g, len(s)) for g, s in phrase_sessions.items() if len(s) >= min_sessions),
+        key=lambda r: (-r[1], r[0]),
+    )
+    correction_phrases = Counter(g for c in corrections for g in phrases(c["text"]))
+    return {
+        "sessions": sessions,
+        "messages": messages,
+        "skills": {name: loads.get(name, 0) for name in installed},
+        "other_skills": {n: c for n, c in loads.items() if n not in installed},
+        "corrections": corrections,
+        "correction_phrases": [
+            p for p in correction_phrases.most_common(15) if p[1] > 1
+        ],
+        "repeats": repeats[:40],
+    }
+
+
+def markdown(result, days):
+    out = [f"# Session review: last {days} days", ""]
+    out.append(
+        f"{result['sessions']} sessions, {result['messages']} typed owner messages."
+    )
+    out += ["", "## Skill use", "", "| Skill | Loads |", "|---|---|"]
+    out += [
+        f"| {n} | {c} |"
+        for n, c in sorted(result["skills"].items(), key=lambda s: (-s[1], s[0]))
+    ]
+    unused = [n for n, c in result["skills"].items() if c == 0]
+    out += ["", f"Never loaded: {', '.join(unused) or 'none'}."]
+    if result["other_skills"]:
+        other = ", ".join(
+            f"{n} ({c})" for n, c in sorted(result["other_skills"].items())
+        )
+        out.append(f"Loaded from project or retired skill folders: {other}.")
+    out += ["", f"## Corrections ({len(result['corrections'])})", ""]
+    out += [f"- `{p}` in {c} corrections" for p, c in result["correction_phrases"]]
+    out += [""] + [f"- {c['text']}" for c in result["corrections"][-25:]]
+    out += ["", "## Repeated phrases (by number of sessions)", ""]
+    out += [f"- {c} sessions: `{g}`" for g, c in result["repeats"]]
+    return "\n".join(out) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--days", type=int, default=30)
+    parser.add_argument("--min-sessions", type=int, default=3)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    result = review(session_files(args.days), installed_skills(), args.min_sessions)
+    sys.stdout.write(
+        json.dumps(result, indent=2) + "\n"
+        if args.json
+        else markdown(result, args.days)
+    )
+
+
+if __name__ == "__main__":
+    main()

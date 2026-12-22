@@ -1,0 +1,148 @@
+# agent-config
+
+A user-level setup for three coding agents: [Pi](https://pi.dev) first, then Claude Code and
+Antigravity (`agy`). It holds Pi extensions, command guards, session tools, skills and a generator
+for one shared prompt. An installer links them into your home folder.
+
+It is written for macOS. `contain` and `night-queue` run only there. The rest is untested on Linux.
+
+## Install
+
+You need Git, Python 3, [Bun](https://bun.sh) and Node with npm.
+
+1. Clone the repository to any folder. The installer creates links to it, so keep it there.
+2. Fetch the two parts that need a download, from the root of the clone:
+
+   ```sh
+   npm ci --prefix pi/pi-web-access --omit=dev --ignore-scripts --no-audit --no-fund
+   bash skills/modern-web-guidance/install.sh
+   ```
+
+3. Optional: set up a [private overlay](#private-overlay).
+4. Read the plan, then install:
+
+   ```sh
+   ./install --dry-run
+   ./install              # or for one agent: ./install claude
+   ```
+
+5. Run `./check`. It exits 0 when everything is in place. `~/.local/bin` must be on your `PATH`.
+
+[`install.json`](install.json) lists everything that is installed:
+
+| Kind | Where it goes |
+|---|---|
+| Commands | Links in `~/.local/bin` |
+| Pi extensions | Links in `~/.pi/agent/extensions` |
+| Skills | Links in `~/.claude/skills` for Claude Code, and in `~/.agents/skills` for Pi and Antigravity |
+| Hooks | Entries in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
+| Prompts | `~/.claude/CLAUDE.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md` |
+
+The installer never replaces a file, link, prompt or status line that it did not create. It lists
+every conflict and changes nothing. Move your file away, or name the entry under `skip` in the
+overlay's `install.json`. For a prompt you wrote yourself, `prompt/prompt apply` keeps a dated
+backup and replaces it.
+
+Before its first change to an agent's JSON file, the installer saves a copy with the suffix
+`.before-agent-config`. After you move the clone, delete the old links and hook entries, then install again.
+
+To uninstall, delete the links, the hook entries and the generated prompts.
+
+## What each piece does
+
+### Guards
+
+[`guard/`](guard) holds one set of rules for all three agents. They block a command that reads a
+secret file or prints secret variables. They ask you first about a command that is hard to undo,
+such as `git reset --hard` or `rm -r` outside build output. Claude Code and Antigravity call them as
+`PreToolUse` hooks. Pi uses them through [`secrets-guard.ts`](pi/README.md).
+
+They catch accidents. They are not a sandbox. In Claude Code the hook covers only the Bash tool, so
+also add `permissions.deny` rules for the Read and Edit tools.
+
+### Pi extensions
+
+[`pi/README.md`](pi/README.md) describes the extensions and the web search setup.
+
+### Tools
+
+| Tool | What it does |
+|---|---|
+| [`persist-check`](persist-check/README.md) | Tells an agent to save its findings when the session nears a context or quota limit. Shows it the project's open `docs/` notes at session start. |
+| [`lint-edit`](lint-edit/lint-edit) | Lints one file right after an agent edits it. Wired for Claude Code and Pi. A linter that is not installed is skipped. |
+| [`sessions`](sessions/sessions) | Lists the agent sessions active in a repository and the uncommitted files each one edited |
+| [`council`](council/council) | Puts one decision to a model from each of Anthropic, OpenAI and Google, through the `claude`, `pi` and `agy` command lines. Your question goes to all three. |
+| [`contain`](contain/README.md) | Runs an agent in a macOS sandbox with a network allowlist |
+| [`session-review`](session-review/session-review) | Reads your session logs and reports unused skills, corrections and repeated phrases. The output quotes your messages, so do not commit it. |
+| [`night-queue`](night-queue/README.md) | Queues heavy checks and runs them when the Mac is idle. Opt-in. |
+
+### Skills
+
+| Skill | Use |
+|---|---|
+| [`agent-browser`](skills/agent-browser/SKILL.md) | Drive a signed-out browser with the agent-browser CLI |
+| [`council`](skills/council/SKILL.md) | Run a council and check its verdict |
+| [`first-principles`](skills/first-principles/SKILL.md) | Separate real constraints from inherited ones |
+| [`modern-web-guidance`](skills/modern-web-guidance/SKILL.md) | Read local guides on current HTML, CSS and JavaScript |
+| [`pi-handoff`](skills/pi-handoff/SKILL.md) | Run a Pi worker or reviewer in a visible pane of the Rex terminal |
+| [`wrap-up`](skills/wrap-up/SKILL.md) | Finish a task in a fixed order: check, install, docs, commit, report |
+
+### Prompt
+
+[`prompt/`](prompt/README.md) builds the user-level prompt of each agent from shared rules, the
+agent's tool names and your private text.
+
+## Private overlay
+
+Facts about you, your folders and your own skills stay out of this repository. Keep them in a
+folder of your own, for example in a private repository. Start from the sample:
+
+```sh
+cp -R example ~/my-agent-overlay
+./install --private ~/my-agent-overlay
+```
+
+`--private` links the folder to `~/.config/agent-config`, where every tool looks for it. The
+environment variable `AGENT_CONFIG_PRIVATE` names another folder. Hooks see that variable only if
+the agent's own environment has it, so prefer the link.
+
+Every file is optional:
+
+| File | Effect |
+|---|---|
+| `prompt/project.md`, `prompt/profile.md`, `prompt/preferences.md` | Added to every agent's prompt |
+| `prompt/core.md`, `prompt/<agent>.part.md` | Replaces the shared file of the same name |
+| `install.json` | Adds `commands`, `extensions` and `skills`, with paths relative to the overlay. `skip` names entries to leave out: a file or folder name, a hook name, or `claude-prompt`, `pi-prompt`, `agy-prompt`. |
+| `guard.json` | `vault` names a folder of private notes. `protected` lists paths inside it that no agent may touch. Inside the vault, recursive deletion is blocked. If the file is invalid, the guards block every call that they check. |
+| `night-queue/allowlists/<repo>.txt`, `night-queue/config.json` | The commands that the night queue may run, and its schedule |
+
+After a change to the overlay, run `./install` again.
+
+## Test
+
+`./verify` runs every test and check in this repository, one after the other. The tests use
+temporary folders. It needs `uv`, `shellcheck`, a local Pi installation and the development
+dependencies:
+
+```sh
+bun install --cwd pi --frozen-lockfile
+bun install --cwd pi/pi-questions --frozen-lockfile
+npm ci --prefix pi/pi-web-access --ignore-scripts --no-audit --no-fund
+./verify
+```
+
+## Projects I use and like
+
+To be added.
+
+## Licences
+
+Own work is under the [MIT licence](LICENSE). These parts have other authors:
+
+| Part | Origin | Licence |
+|---|---|---|
+| `pi/pi-web-access` | [nicobailon/pi-web-access](https://github.com/nicobailon/pi-web-access), with [local changes](pi/pi-web-access/UPSTREAM.md) | [MIT](pi/pi-web-access/LICENSE) |
+| `pi/review.ts` | Idea and API use follow `extensions/review.ts` in [mitsuhiko/agent-stuff](https://github.com/mitsuhiko/agent-stuff) | Apache-2.0 |
+| `skills/council`, `skills/first-principles`, the method of `council/` | Adapted from [LifeOS](https://github.com/danielmiessler/LifeOS) by Daniel Miessler | [MIT](skills/council/LICENSE-LifeOS) |
+| `skills/agent-browser` | [vercel-labs/agent-browser](https://github.com/vercel-labs/agent-browser), [modified](skills/agent-browser/SOURCE.md) | [Apache-2.0](skills/agent-browser/LICENSE) |
+| `skills/modern-web-guidance` | [GoogleChrome/modern-web-guidance](https://github.com/GoogleChrome/modern-web-guidance), [modified](skills/modern-web-guidance/SOURCE.md) | [Apache-2.0](skills/modern-web-guidance/LICENSE) |
