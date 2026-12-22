@@ -43,10 +43,16 @@ every conflict and changes nothing. Move your file away, or name the entry under
 overlay's `install.json`. For a prompt you wrote yourself, `prompt/prompt apply` keeps a dated
 backup and replaces it.
 
+When you remove an entry from `install.json` or name it under `skip`, the next install removes its link
+or hook. The installer keeps a record of what it put in place in
+`~/.local/state/agent-config/installed.json`. It never removes a link or hook that is not in that record
+or that you edited, except a link that points into this repository. It does not remove prompts.
+`./check` reports what the next install would remove.
+
 Before its first change to an agent's JSON file, the installer saves a copy with the suffix
 `.before-agent-config`. After you move the clone, delete the old links and hook entries, then install again.
 
-To uninstall, delete the links, the hook entries and the generated prompts.
+To uninstall, delete the links, the hook entries, the generated prompts and that record.
 
 ## What each piece does
 
@@ -54,7 +60,7 @@ To uninstall, delete the links, the hook entries and the generated prompts.
 
 [`guard/`](guard) holds one set of rules for all three agents. They block a command that reads a
 secret file or prints secret variables. They ask you first about a command that is hard to undo,
-such as `git reset --hard` or `rm -r` outside build output. Claude Code and Antigravity call them as
+such as `git reset --hard`, or `rm -r` or `find -delete` outside build output. Claude Code and Antigravity call them as
 `PreToolUse` hooks. Pi uses them through [`command-guard.ts`](pi/README.md).
 
 They catch accidents. They are not a sandbox. In Claude Code the hook covers only the Bash tool, so

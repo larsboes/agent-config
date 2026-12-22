@@ -10,8 +10,9 @@ overlay is $AGENT_CONFIG_PRIVATE or ~/.config/agent-config, which --private link
 
 The installer first makes the whole plan. If a file or link that it did not create is in the way,
 it reports every conflict, changes nothing and exits 1. It owns links into this repository,
-prompt files with its header, and the hook entries it adds. Before the first change to an agent's
-JSON file it saves a copy next to it with the suffix BACKUP_SUFFIX.
+prompt files with its header, and the links and hook entries that RECORD lists. It removes an
+owned link or hook that the manifest no longer lists. Before the first change to an agent's JSON
+file it saves a copy next to it with the suffix BACKUP_SUFFIX.
 """
 
 import argparse
@@ -39,6 +40,8 @@ SKILLS = {
     "agy": HOME / ".agents/skills",
 }
 BACKUP_SUFFIX = ".before-agent-config"
+# What the installer put in place: {"links": {link: target}, "hooks": [{agent, file, path, entry}]}.
+RECORD = HOME / ".local/state/agent-config/installed.json"
 
 
 class Conflict(Exception):
@@ -90,8 +93,8 @@ def link_change(link, source):
     return "link"
 
 
-def stale_links(folder, wanted):
-    """Links into this repository that the manifest no longer lists."""
+def stale_links(folder, wanted, recorded):
+    """Our links that the manifest no longer lists: into this repository, or as recorded."""
     if not folder.is_dir():
         return []
     return [
@@ -99,7 +102,10 @@ def stale_links(folder, wanted):
         for entry in sorted(folder.iterdir())
         if entry.is_symlink()
         and entry.name not in wanted
-        and Path(os.path.normpath(folder / os.readlink(entry))).is_relative_to(ROOT)
+        and (
+            Path(os.path.normpath(folder / os.readlink(entry))).is_relative_to(ROOT)
+            or recorded.get(str(entry)) == os.readlink(entry)
+        )
     ]
 
 
@@ -190,15 +196,78 @@ def merge_list(current, entries, where):
     return changed
 
 
-def merged_file(path, entries):
-    """The JSON file with our entries added, or None when it already has them."""
+def pieces(add, path=()):
+    """(key path, entry) of each status line or list entry in a manifest hook's `add`."""
+    for key, value in add.items():
+        if isinstance(value, list):
+            yield from (([*path, key], entry) for entry in value)
+        elif isinstance(value, dict) and "command" not in value:
+            yield from pieces(value, (*path, key))
+        else:
+            yield [*path, key], value
+
+
+def at(data, path):
+    for key in path:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data
+
+
+def has_piece(data, piece):
+    """Whether data holds the entry unchanged. An edited entry is not ours to remove."""
+    found = at(data, piece["path"])
+    return (
+        piece["entry"] in found if isinstance(found, list) else found == piece["entry"]
+    )
+
+
+def remove_piece(data, piece):
+    """Remove the entry, and each list or object that this leaves empty."""
+    *parents, key = piece["path"]
+    found = at(data, piece["path"])
+    if isinstance(found, list):
+        found.remove(piece["entry"])
+    else:
+        del at(data, parents)[key]
+    for end in range(len(piece["path"]), 0, -1):
+        *parents, key = piece["path"][:end]
+        if at(data, [*parents, key]) in ([], {}):
+            del at(data, parents)[key]
+
+
+def identity(piece):
+    """What makes two entries the same hook. The path of bun can differ between them."""
+    (command,) = commands_in(piece["entry"])
+    script = script_of(command) if shlex.quote(str(ROOT)) in command else command
+    return piece["path"], piece["entry"].get("matcher"), script
+
+
+def wanted_pieces(hooks):
+    return [
+        {"agent": hook["agent"], "file": hook["file"], "path": path, "entry": entry}
+        for hook in hooks
+        for path, entry in pieces(fill(hook["add"]))
+    ]
+
+
+def read_object(path):
     try:
         data = json.loads(path.read_text()) if path.exists() else {}
     except ValueError as error:
         raise Conflict(f"{path} is not valid JSON: {error}") from error
     if not isinstance(data, dict):
         raise Conflict(f"{path} is not a JSON object")
-    if data.get("disableAllHooks"):
+    return data
+
+
+def merged_file(path, entries, recorded):
+    """(the JSON file with our entries added and old ones removed, added, removed entries)."""
+    data = read_object(path)
+    wanted = [identity(piece) for piece in wanted_pieces(entries)]
+    old = [p for p in recorded if identity(p) not in wanted and has_piece(data, p)]
+    for piece in old:
+        remove_piece(data, piece)
+    if entries and data.get("disableAllHooks"):
         raise Conflict(f"{path} sets disableAllHooks")
     changed = False
     for entry in entries:
@@ -206,15 +275,20 @@ def merged_file(path, entries):
             if isinstance(data.get(key), dict) and data[key].get("enabled") is False:
                 raise Conflict(f"{path} disables {key}")
         changed |= merge(data, fill(entry["add"]), str(path))
-    return data if changed else None
+    return data, changed, old
 
 
-def write_json(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
+def write_settings(path, data):
+    """Write an agent's JSON file. Keep a copy of the one from before the first change."""
     path = path.resolve()
     backup = path.with_name(path.name + BACKUP_SUFFIX)
     if path.exists() and not backup.exists():
         shutil.copy2(path, backup)
+    write_json(path, data)
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     with os.fdopen(fd, "w") as f:
         f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
@@ -223,7 +297,60 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
+# ---------- record ----------
+
+
+def load_record():
+    """RECORD. An unreadable one proves nothing, so it counts as empty."""
+    try:
+        data = json.loads(RECORD.read_text())
+        return {"links": dict(data["links"]), "hooks": list(data["hooks"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"links": {}, "hooks": []}
+
+
+def save_record(agents, overlay):
+    """Record what is in place exactly as the installer writes it, now or in an earlier run."""
+    data, record = manifest(overlay), load_record()
+    links = record["links"] | {
+        str(folder / source.name): str(source)
+        for _, folder, sources in link_folders(agents, data)
+        for source in sources
+    }
+    hooks = record["hooks"]
+    for piece in wanted_pieces(h for h in data["hooks"] if h["agent"] in agents):
+        if piece not in hooks:
+            hooks.append(piece)
+    new = {
+        "links": {
+            link: target
+            for link, target in sorted(links.items())
+            if os.path.islink(link) and os.readlink(link) == target
+        },
+        "hooks": [
+            piece
+            for piece in hooks
+            if has_piece(read_object(Path(piece["file"]).expanduser()), piece)
+        ],
+    }
+    if new != load_record():
+        write_json(RECORD, new)
+
+
 # ---------- plan ----------
+
+
+def link_folders(agents, data):
+    """(agent, folder, sources) of each folder that gets links."""
+    folders = [("commands", COMMANDS, data["commands"])]
+    if "pi" in agents:
+        folders.append(("pi", EXTENSIONS, data["extensions"]))
+    done = set()
+    for agent in agents:
+        if SKILLS[agent] not in done:
+            done.add(SKILLS[agent])
+            folders.append((agent, SKILLS[agent], data["skills"]))
+    return folders
 
 
 def load_prompt():
@@ -240,6 +367,7 @@ def plan(agents, overlay):
     """(changes, conflicts). A change is (agent, text, function); a conflict is (agent, text)."""
     data = manifest(overlay)
     changes, conflicts = [], []
+    record = load_record()
 
     def attempt(agent, step):
         try:
@@ -258,36 +386,33 @@ def plan(agents, overlay):
             lambda: make_link(link, source),
         )
 
-    folders = [("commands", COMMANDS, data["commands"])]
-    if "pi" in agents:
-        folders.append(("pi", EXTENSIONS, data["extensions"]))
-    done = set()
-    for agent in agents:
-        if SKILLS[agent] not in done:
-            done.add(SKILLS[agent])
-            folders.append((agent, SKILLS[agent], data["skills"]))
-    for agent, folder, sources in folders:
+    for agent, folder, sources in link_folders(agents, data):
         for source in sources:
             attempt(agent, lambda f=folder, s=source: link_step(f, s))
-        for entry in stale_links(folder, {s.name for s in sources}):
+        for entry in stale_links(folder, {s.name for s in sources}, record["links"]):
             changes.append(
                 (agent, f"remove {entry} (not in install.json)", entry.unlink)
             )
 
     files = {}
-    for hook in data["hooks"]:
-        if hook["agent"] in agents:
-            files.setdefault((hook["agent"], hook["file"]), []).append(hook)
-    for (agent, name), entries in files.items():
+    for index, hooks in enumerate((data["hooks"], record["hooks"])):
+        for hook in hooks:
+            if hook["agent"] in agents:
+                key = (hook["agent"], hook["file"])
+                files.setdefault(key, ([], []))[index].append(hook)
+    for (agent, name), (entries, recorded) in files.items():
         path = Path(name).expanduser()
 
-        def hook_step(path=path, entries=entries):
-            merged = merged_file(path, entries)
-            names = ", ".join(e["name"] for e in entries)
-            return merged and (
-                f"add hooks to {path}: {names}",
-                lambda: write_json(path, merged),
-            )
+        def hook_step(path=path, entries=entries, recorded=recorded):
+            merged, added, old = merged_file(path, entries, recorded)
+            text = []
+            if old:
+                scripts = ", ".join(c for p in old for c in commands_in(p["entry"]))
+                text.append(f"remove old hooks from {path}: {scripts}")
+            if added:
+                names = ", ".join(e["name"] for e in entries)
+                text.append(f"add hooks to {path}: {names}")
+            return text and ("; ".join(text), lambda: write_settings(path, merged))
 
         attempt(agent, hook_step)
 
@@ -379,6 +504,11 @@ def main():
                 ]
         except Conflict as error:
             sys.exit(f"install: {error}")
+    if not overlay.is_dir() and (
+        os.environ.get("AGENT_CONFIG_PRIVATE") or DEFAULT_OVERLAY.is_symlink()
+    ):
+        # Without this, its links and hooks would count as no longer listed.
+        sys.exit(f"install: the private overlay {overlay} is not a folder")
     if args.check:
         return check(agents, overlay, args.json)
 
@@ -399,6 +529,8 @@ def main():
             apply()
     if not changes:
         print("nothing to do")
+    if not args.dry_run:
+        save_record(agents, overlay)
     return 0
 
 

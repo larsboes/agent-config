@@ -201,6 +201,113 @@ class Install(unittest.TestCase):
         self.assertFalse((folder / "old.ts").is_symlink())
         self.assertTrue((folder / "theirs.ts").is_symlink())
 
+    def settings(self):
+        return json.loads((self.home / ".claude/settings.json").read_text())
+
+    def overlay_skill(self, name):
+        (self.overlay / "skills" / name).mkdir(parents=True)
+        return f"skills/{name}"
+
+    def test_removes_hooks_that_the_manifest_no_longer_lists(self):
+        path = self.home / ".claude/settings.json"
+        path.parent.mkdir()
+        mine = {"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]}
+        path.write_text(json.dumps({"hooks": {"PreToolUse": [mine]}}))
+        self.install("claude")
+        self.write_overlay(
+            skip=[*SKIP, "claude-guard", "claude-lint-edit", "claude-statusline"]
+        )
+        check = self.run_tool("check", "claude")
+        self.assertEqual(check.returncode, 1)
+        self.assertIn("remove old hooks", check.stderr)
+        self.assertIn("lint-edit", check.stderr)
+        self.assertEqual(len(self.settings()["hooks"]["PreToolUse"]), 2)
+        self.install("claude")
+        settings = self.settings()
+        self.assertEqual(settings["hooks"]["PreToolUse"], [mine])
+        self.assertNotIn("PostToolUse", settings["hooks"])
+        self.assertNotIn("statusLine", settings)
+        self.assertEqual(len(settings["hooks"]["Stop"]), 1)
+        self.assertEqual(self.run_tool("check", "claude").returncode, 0)
+
+    def test_replaces_a_hook_whose_script_or_key_was_renamed(self):
+        self.install("claude", "agy")
+        # Turn the installed state into one that an older version of the manifest wrote.
+        record = self.home / ".local/state/agent-config/installed.json"
+        hooks = self.home / ".gemini/config/hooks.json"
+        for path in (record, self.home / ".claude/settings.json", hooks):
+            text = path.read_text().replace("claude-hook.ts", "old-hook.ts")
+            path.write_text(text.replace('"command-guard"', '"old-guard"'))
+        self.assertIn("remove old hooks", self.install())
+        (guard,) = self.settings()["hooks"]["PreToolUse"]
+        self.assertIn("claude-hook.ts", guard["hooks"][0]["command"])
+        self.assertEqual(
+            set(json.loads(hooks.read_text())), {"command-guard", "persist-check"}
+        )
+
+    def test_keeps_hooks_that_it_did_not_write(self):
+        self.install("claude")
+        path = self.home / ".claude/settings.json"
+        settings = self.settings()
+        guard = settings["hooks"]["PreToolUse"][0]
+        guard["hooks"].append({"type": "command", "command": "mine"})
+        by_hand = {
+            "hooks": [{"type": "command", "command": f"{ROOT}/persist-check/mine"}]
+        }
+        settings["hooks"]["Stop"].append(by_hand)
+        path.write_text(json.dumps(settings))
+        self.write_overlay(skip=[*SKIP, "claude-guard"])
+        self.install("claude")
+        self.assertEqual(self.settings()["hooks"]["PreToolUse"], [guard])
+        self.assertIn(by_hand, self.settings()["hooks"]["Stop"])
+
+    def test_removes_overlay_links_that_the_overlay_no_longer_lists(self):
+        skills = [self.overlay_skill("one"), self.overlay_skill("two")]
+        self.write_overlay(skills=skills, skip=SKIP)
+        self.install("claude", "pi")
+        folder = self.home / ".claude/skills"
+        by_hand = self.overlay_skill("by-hand")
+        (folder / "by-hand").symlink_to(self.overlay / by_hand)
+        self.write_overlay(skills=skills[:1], skip=SKIP)
+        check = self.run_tool("check", "claude")
+        self.assertEqual(check.returncode, 1)
+        self.assertIn(f"remove {folder}/two", check.stderr)
+        self.install("claude")
+        self.assertFalse((folder / "two").is_symlink())
+        self.assertTrue((folder / "one").is_symlink())
+        self.assertTrue((folder / "by-hand").is_symlink())
+        self.assertTrue((self.home / ".agents/skills/two").is_symlink())
+        self.install("pi")
+        self.assertFalse((self.home / ".agents/skills/two").is_symlink())
+
+    def test_keeps_a_link_that_was_changed_after_the_install(self):
+        self.write_overlay(skills=[self.overlay_skill("one")], skip=SKIP)
+        self.install("claude")
+        link = self.home / ".claude/skills/one"
+        link.unlink()
+        link.symlink_to(self.tmp)
+        self.write_overlay(skip=SKIP)
+        self.install("claude")
+        self.assertEqual(link.resolve(), self.tmp)
+
+    def test_learns_about_an_install_from_before_the_record(self):
+        skill = self.overlay_skill("one")
+        self.write_overlay(skills=[skill], skip=SKIP)
+        self.install("claude")
+        (self.home / ".local/state/agent-config/installed.json").unlink()
+        self.assertEqual(self.run_tool("check", "claude").returncode, 0)
+        self.assertIn("nothing to do", self.install("claude"))
+        self.write_overlay(skip=[*SKIP, "claude-guard"])
+        self.install("claude")
+        self.assertFalse((self.home / ".claude/skills/one").is_symlink())
+        self.assertNotIn("PreToolUse", self.settings()["hooks"])
+
+    def test_a_missing_overlay_removes_nothing(self):
+        self.write_overlay(skills=[self.overlay_skill("one")], skip=SKIP)
+        self.install("claude")
+        self.overlay.rename(self.tmp / "away")
+        self.refuse("is not a folder", "claude")
+
 
 if __name__ == "__main__":
     unittest.main()
