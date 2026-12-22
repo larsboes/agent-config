@@ -24,9 +24,14 @@ test("the vault gate works from nested sessions and through linked parents", () 
     expect(vaultDenial("cat 'My Folder/Notes/Inbox/Sealed/a'", "/tmp", vault)).toBeTruthy();
     expect(vaultDenial(`cat ${root}/Private/a`, "/tmp", vault)).toBeTruthy();
     expect(vaultDenial("ls /private/tmp", "/tmp", vault)).toBeUndefined();
-    for (const command of ["rm -r build", "git clean -fd", "find . -delete"]) {
+    for (const command of ["rm -r build", "git clean -fd", "find . -delete", "/bin/rm -rf build", "command rm -r build",
+      "sleep 1 & rm -r build", "echo $(rm -r build)", "find . -exec rm {} +", "find . -name .DS_Store -delete",
+      "git -C sub clean -fd", "FOO=1 rm -r build", "ls | xargs rm -r", "osascript -e 'x & rm -r build'"]) {
       expect(vaultDenial(command, notes, vault), command).toBeTruthy();
       expect(vaultDenial(command, root + "-other", vault), command).toBeUndefined();
+    }
+    for (const command of ["rm note.md", "rm -- -r", "git status", "find . -name '*.md'", "npm run dev & ls"]) {
+      expect(vaultDenial(command, notes, vault), command).toBeUndefined();
     }
   } finally {
     rmSync(root, { recursive: true });

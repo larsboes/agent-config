@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { commandsAndText, findDeletion, recursiveRm } from "./shell.ts";
 
 /**
  * Extra rules for one folder of private notes (a "vault"), from guard.json in the private overlay:
@@ -89,16 +90,10 @@ export function vaultDenial(command: string, cwd: string, vault = loadVault()): 
   }
   const local = inside(cwd, vault.root);
   if (!local) return;
-  if (/(?:^|[;&|(\n])\s*(?:git\s+clean\b|find\b[^;&|\n]*\s-delete\b)/.test(command)) {
-    return "git clean and find -delete are blocked in the vault.";
-  }
-  for (const match of command.matchAll(/(?:^|[;&|(\n])\s*(?:(?:command|sudo|env)\s+(?:--\s+)?)*['"]?(?:[^\s;&|()'"/]+\/|\/)*rm['"]?(?=\s|$)([^;&|()\n]*)/g)) {
-    for (const token of match[1].trim().split(/\s+/)) {
-      const flag = token.replaceAll(/['"]/g, "");
-      if (flag === "--") break;
-      if (flag === "--recursive" || /^-[a-zA-Z]*[rR][a-zA-Z]*$/.test(flag)) {
-        return "Recursive removal is blocked in the vault. Ask before moving files to Trash.";
-      }
+  for (const words of commandsAndText(command, /[;&|()\n]/)) {
+    if ((words[0] === "git" && words[1] === "clean") || findDeletion(words)) {
+      return "git clean and deletion with find are blocked in the vault.";
     }
+    if (recursiveRm(words)) return "Recursive removal is blocked in the vault. Ask before moving files to Trash.";
   }
 }
