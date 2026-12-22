@@ -10,7 +10,6 @@ copies, not the checkout. Do not also put them in `~/.pi/agent/extensions/`.
 | `folder-gate.ts` | Restricts configured folders to allowed providers, locks sessions that touch them, masks them in `bash` via `bwrap` on Linux/WSL, and asks before configured commands (`~/.pi/agent/folder-gate.json` or private overlay; no-ops if absent). See [`example/folder-gate.json`](../example/folder-gate.json). |
 | `folder-models.ts` | Switches fresh sessions to per-folder default models from `~/.pi/agent/folder-models.json` (or private overlay). `/folder-model [set \| remove]` manages rules. See [`example/folder-models.json`](../example/folder-models.json). |
 | `subagent.ts` | Runs [read-only reviewers](#read-only-reviewers) under the parent provider. `/agents` lists them. |
-| `persist-check.ts` | Runs the [persist check](../persist-check/README.md) near a context or quota limit |
 | `chatgpt-usage.ts` | Shows the signed-in ChatGPT account and its usage limits while an OpenAI model is active. `/usage` refreshes. `/usage reset` uses one limit reset after a confirmation and cannot be undone. |
 | `review.ts` | `/review [uncommitted \| branch <base> \| commit <sha>] [-- focus]` reviews a change in a fresh branch of the session. `/end-review` returns with the findings. |
 | `lint-edit.ts` | Lints a file after Pi edits it and adds the findings to the tool result |

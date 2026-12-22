@@ -79,7 +79,7 @@ also add `permissions.deny` rules for the Read and Edit tools.
 
 | Tool | What it does |
 |---|---|
-| [`persist-check`](persist-check/README.md) | Tells an agent to save its findings when the session nears a context or quota limit. Shows it the project's open `docs/` notes at session start. |
+| [`claude-statusline`](statusline/claude-statusline) | Shows the model, context use and quota use in Claude Code's status line. Needs `jq`. |
 | [`lint-edit`](lint-edit/lint-edit) | Lints one file right after an agent edits it. Wired for Claude Code and Pi. A linter that is not installed is skipped. |
 | [`agent-sessions`](agent-sessions/agent-sessions) | Lists the agent sessions active in a repository and the uncommitted files each one edited |
 | [`council`](council/council) | Puts one decision to a model from each of Anthropic, OpenAI and Google, through the `claude`, `pi` and `agy` command lines. Your question goes to all three. |

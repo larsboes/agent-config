@@ -8,7 +8,6 @@
     "watch-video/watch-video"
   ],
   "extensions": [
-    "pi/persist-check.ts",
     "pi/rex-status.ts",
     "pi/command-guard.ts",
     "pi/folder-gate.ts",
@@ -41,16 +40,7 @@
       "name": "claude-statusline",
       "agent": "claude",
       "file": "~/.claude/settings.json",
-      "add": {"statusLine": {"type": "command", "command": "{repo}/persist-check/persist-check claude-statusline"}}
-    },
-    {
-      "name": "claude-persist-check",
-      "agent": "claude",
-      "file": "~/.claude/settings.json",
-      "add": {"hooks": {
-        "SessionStart": [{"hooks": [{"type": "command", "command": "{repo}/persist-check/persist-check claude-start", "timeout": 10}]}],
-        "Stop": [{"hooks": [{"type": "command", "command": "{repo}/persist-check/persist-check claude-stop", "timeout": 10}]}]
-      }}
+      "add": {"statusLine": {"type": "command", "command": "{repo}/statusline/claude-statusline"}}
     },
     {
       "name": "claude-guard",
@@ -66,15 +56,6 @@
       "file": "~/.claude/settings.json",
       "add": {"hooks": {
         "PostToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "{repo}/lint-edit/lint-edit claude", "timeout": 60}]}]
-      }}
-    },
-    {
-      "name": "agy-persist-check",
-      "agent": "agy",
-      "file": "~/.gemini/config/hooks.json",
-      "add": {"persist-check": {
-        "SessionStart": [{"type": "command", "command": "{repo}/persist-check/persist-check agy-start", "timeout": 10}],
-        "Stop": [{"type": "command", "command": "{repo}/persist-check/persist-check agy-stop", "timeout": 30}]
       }}
     },
     {

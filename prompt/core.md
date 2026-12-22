@@ -9,16 +9,7 @@ keeping stays only in the chat or in an agent's memory.
    Otherwise start with the docs index or README.
 2. **Save while you work:** write each result to its home ([Where results go](#where-results-go))
    at the decision point. Do not ask first and do not wait for the end of the task.
-3. **Persist check:** run it when a message starts with "Persist check", when I end the session,
-   and before a handoff.
-   1. List each decision, finding, open question and next step from this session that is not
-      saved yet.
-   2. Write each item to its home. Do not ask first.
-   3. Write a choice I did not make as an open question, not as a decision.
-   4. Report each changed file in one line, then continue the work. If nothing is unsaved, say
-      so in one line.
-
-   Hooks send the "Persist check" message near the context and quota limits.
+   Write a choice I did not make as an open question, not as a decision.
 
 ## Where results go
 

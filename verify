@@ -51,7 +51,7 @@ for file in * */* skills/*/*; do
     [[ -f "$file" && "${file##*/}" != *.* && "$(head -n 1 "$file")" == '#!'*python* ]] && python_tools+=("$file")
 done
 part lint uvx ruff check . "${python_tools[@]}"
-part lint shellcheck check verify pi/update-web-access skills/modern-web-guidance/install.sh skills/pi-handoff/handoff skills/pi-handoff/test-handoff
+part lint shellcheck check verify statusline/claude-statusline pi/update-web-access skills/modern-web-guidance/install.sh skills/pi-handoff/handoff skills/pi-handoff/test-handoff
 for name in "$@"; do
     if [[ "$names" != *" $name "* ]]; then
         echo "verify: no part is named $name. ./verify --list shows the parts." >&2

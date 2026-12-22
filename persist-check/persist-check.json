@@ -1,7 +1,0 @@
-{
-  "context_percent": 70,
-  "quota_percent": 85,
-  "message": "Persist check: {reasons}. Run the persist check from \"Sessions are disposable\" in your instructions now, before other work.",
-  "docs_message": "Docs check: {files} changed in {repo} during this session, and no Markdown file did. Without asking, update the project's docs/, README or AGENTS.md for each decision, task or behavior change in these files, then continue. If no doc needs a change, or another session made these changes, say so in one line.",
-  "start_message": "Project state of {repo} from docs/ front matter (open notes with a next step):\n{notes}\nOpen the note that owns your task before you start. Keep it current as you work, without asking."
-}

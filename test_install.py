@@ -107,7 +107,7 @@ class Install(unittest.TestCase):
         settings = json.loads((self.home / ".claude/settings.json").read_text())
         self.assertEqual(
             set(settings["hooks"]),
-            {"SessionStart", "Stop", "PreToolUse", "PostToolUse"},
+            {"PreToolUse", "PostToolUse"},
         )
         self.assertIn(str(deploy), settings["statusLine"]["command"])
         self.assertNotIn("{", settings["statusLine"]["command"])
@@ -143,15 +143,15 @@ class Install(unittest.TestCase):
         path.parent.mkdir()
         mine = {
             "model": "x",
-            "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]},
+            "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "mine"}]}]},
         }
         path.write_text(json.dumps(mine))
         path.chmod(0o600)
         self.install("claude")
         settings = json.loads(path.read_text())
         self.assertEqual(settings["model"], "x")
-        self.assertEqual(settings["hooks"]["Stop"][0], mine["hooks"]["Stop"][0])
-        self.assertEqual(len(settings["hooks"]["Stop"]), 2)
+        self.assertEqual(settings["hooks"]["PreToolUse"][0], mine["hooks"]["PreToolUse"][0])
+        self.assertEqual(len(settings["hooks"]["PreToolUse"]), 2)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         backup = path.with_name("settings.json.before-agent-config")
         self.assertEqual(json.loads(backup.read_text()), mine)
@@ -372,7 +372,6 @@ class Install(unittest.TestCase):
         self.assertEqual(settings["hooks"]["PreToolUse"], [mine])
         self.assertNotIn("PostToolUse", settings["hooks"])
         self.assertNotIn("statusLine", settings)
-        self.assertEqual(len(settings["hooks"]["Stop"]), 1)
         self.assertEqual(self.run_tool("check", "claude").returncode, 0)
 
     def test_replaces_a_hook_whose_script_or_key_was_renamed(self):
@@ -386,7 +385,7 @@ class Install(unittest.TestCase):
         (guard,) = self.settings()["hooks"]["PreToolUse"]
         self.assertIn("claude-hook.ts", guard["hooks"][0]["command"])
         self.assertEqual(
-            set(json.loads(hooks.read_text())), {"command-guard", "persist-check"}
+            set(json.loads(hooks.read_text())), {"command-guard"}
         )
 
     def test_keeps_hooks_that_it_did_not_write(self):
@@ -397,15 +396,15 @@ class Install(unittest.TestCase):
         guard["hooks"].append({"type": "command", "command": "mine"})
         by_hand = {
             "hooks": [
-                {"type": "command", "command": f"{self.deploy_repo()}/persist-check/mine"}
+                {"type": "command", "command": f"{self.deploy_repo()}/lint-edit/mine"}
             ]
         }
-        settings["hooks"]["Stop"].append(by_hand)
+        settings["hooks"]["PostToolUse"].append(by_hand)
         path.write_text(json.dumps(settings))
         self.write_overlay(skip=[*SKIP, "claude-guard"])
         self.install("claude")
         self.assertEqual(self.settings()["hooks"]["PreToolUse"], [guard])
-        self.assertIn(by_hand, self.settings()["hooks"]["Stop"])
+        self.assertIn(by_hand, self.settings()["hooks"]["PostToolUse"])
 
     def test_removes_overlay_copies_and_pi_extensions_when_dropped(self):
         skills = [self.overlay_skill("one"), self.overlay_skill("two")]

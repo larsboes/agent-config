@@ -9,8 +9,6 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 const STATUS_KEY = "chatgpt-usage";
-/** `pi.events` channel that carries each fetched `UsageSnapshot` to other extensions. */
-export const USAGE_EVENT = "chatgpt-usage:usage";
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const APPS_URL = "https://chatgpt.com/backend-api/wham/usage/chatpass/apps";
 const RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
@@ -406,7 +404,6 @@ export function registerUsage(pi: ExtensionAPI, { footerOnly }: { footerOnly: bo
       if (inFlight !== controller) return;
       if (!footerOnly && next.status === "ok") next.snapshot.email = decodeEmail(codexToken);
       state = next;
-      if (next.status === "ok") pi.events.emit(USAGE_EVENT, next.snapshot);
       render(ctx);
       if (options.notify && ctx.hasUI) {
         if (next.status === "mismatch") {

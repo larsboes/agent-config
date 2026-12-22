@@ -116,7 +116,7 @@ def call(member, prompt):
 
 def trim(text):
     """The answer up to its first POSITION line and the CHOICE line after it. Antigravity printed
-    its answer twice with a persist-check line between (2026-12-17); the repeat is cut."""
+    its answer twice with a hook message between (2026-12-17); the repeat is cut."""
     lines = text.strip().splitlines()
     end = next(
         (i for i, line in enumerate(lines) if POSITION.match(line)), len(lines) - 1
