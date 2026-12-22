@@ -1,19 +1,28 @@
 #!/bin/bash
 # Run every test and check in this repository, one after the other. Exit 1 if any fails.
 # Arguments select parts by name, for example: ./verify python bun
+# ./verify --list prints each part and its commands and runs nothing.
 set -uo pipefail
 cd "$(dirname "$0")" || exit 1
 unset AGENT_CONFIG_PRIVATE
 empty=$(mktemp -d)
 trap 'rm -rf "$empty"' EXIT
 export AGENT_CONFIG_PRIVATE="$empty" # never read your own overlay
+list=0
+[[ "${1:-}" == --list ]] && list=1 && shift
 wanted=" $* "
+names=" "
 failed=0
 
 part() {
     local name="$1" out
     shift
+    names+="$name "
     [[ "$wanted" == "  " || "$wanted" == *" $name "* ]] || return 0
+    if ((list)); then
+        echo "$name: $*"
+        return 0
+    fi
     if out=$("$@" 2>&1 </dev/null); then
         echo "OK    $name: $*"
         grep -E '^(Ran [0-9]+ tests?|# (tests|pass|fail) |ℹ (tests|pass|fail) )' <<<"$out" | sed 's/^/        /'
@@ -24,18 +33,29 @@ part() {
     fi
 }
 
-for test in test_install.py */test_*.py; do
+for test in test_*.py */test_*.py; do
     [[ "$test" == contain/* ]] || part python python3 -m unittest "$test"
 done
 part python python3 -m unittest discover -s contain
 part python python3 skills/controlled-english/scripts/ste-lint.py --selftest
 part handoff bash skills/pi-handoff/test-handoff
 part handoff node --test pi/rex-handoff/handoff.test.ts
-part bun bun test ./guard ./pi/persist-check.test.ts ./pi/review.test.ts ./pi/command-guard.test.ts ./pi/chatgpt-usage.test.ts
+part bun bun test ./guard ./pi/*.test.ts
 part bun bun run --cwd pi typecheck
 part questions bun run --cwd pi/pi-questions check
 part web npm --prefix pi/pi-web-access run -s typecheck
 part web npm --prefix pi/pi-web-access test
-part lint uvx ruff check .
+# Ruff finds only .py files by itself, so name the Python tools that have no suffix.
+python_tools=()
+for file in * */* skills/*/*; do
+    [[ -f "$file" && "${file##*/}" != *.* && "$(head -n 1 "$file")" == '#!'*python* ]] && python_tools+=("$file")
+done
+part lint uvx ruff check . "${python_tools[@]}"
 part lint shellcheck check verify pi/update-web-access skills/modern-web-guidance/install.sh skills/pi-handoff/handoff skills/pi-handoff/test-handoff
+for name in "$@"; do
+    if [[ "$names" != *" $name "* ]]; then
+        echo "verify: no part is named $name. ./verify --list shows the parts." >&2
+        failed=1
+    fi
+done
 exit "$failed"

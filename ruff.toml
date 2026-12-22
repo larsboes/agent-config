@@ -1,4 +1,4 @@
-# `uvx ruff check` from the repository root exits 0 when clean.
+# `./verify lint` from the repository root exits 0 when clean. It also names the tools without `.py`.
 target-version = "py312"
 extend-exclude = ["**/node_modules"]
 

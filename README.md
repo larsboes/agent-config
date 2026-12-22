@@ -130,7 +130,8 @@ After a change to the overlay, run `./install` again.
 
 ## Test
 
-`./verify` runs every test and check in this repository, one after the other. The tests use
+`./verify` runs every test and check in this repository, one after the other. `./verify --list` shows
+the parts, and `./verify lint bun` runs two of them. The tests use
 temporary folders. It needs `uv`, `shellcheck`, a local Pi installation and the development
 dependencies:
 
