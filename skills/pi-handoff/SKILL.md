@@ -108,8 +108,9 @@ that do not converge, stop and ask the user.
 3. **Wait for CI on the merge before the next merge.** Checks that pass on a fast
    machine can fail on slow shared runners. A second merge on top hides which one broke it.
 4. After cutting a range out of a doc, compare its heading list before and after.
-5. Leave the pane open while the user is following or steering. When the handoff is finished,
-   `handoff clean <name>` closes the pane and removes the worktree; it keeps the branch. Delete
+5. Close each finished session without asking. A handoff is finished when its branch is merged. A review is
+   finished when you have read its full reply. `handoff clean <name>` closes the pane and removes the worktree; it keeps the branch.
+   Leave the pane open while pi works or the user steers it. Clean only sessions that you started. Delete
    the branch or post decisions and measurements to an issue only if authorized.
 
 ## Rules
