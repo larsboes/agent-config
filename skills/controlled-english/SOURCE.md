@@ -16,4 +16,5 @@ its dictionary, and it does not check compliance.
 - Quotations from the standard are paraphrased or replaced with a link to ASD's downloads page.
 - The heading of the first group of examples no longer calls them official.
 - `scripts/ste-lint.py` is reformatted. Its code is unchanged.
+- `SKILL.md` is shortened. Background on the standard is only in `references/writing-rules.md`.
 - The upstream README is not included.

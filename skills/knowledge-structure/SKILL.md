@@ -7,16 +7,13 @@ description: >-
 
 # Knowledge structure
 
-The goal is a body of documents where each fact has one owner, every other place links to that
-owner, and a reader can check each claim from the text.
+Give each fact one owner, link to that owner from every other place, and let the reader check each claim.
 
 ## 1. Find the owner before you write
 
 1. Read the owner and its neighbours. Identify the reader, their first task and the evidence they need.
    In a repository, check relevant issues and recent changes. Respect local access rules.
-2. Extend before you create. A new note, file, section or **vocabulary** is earned only when
-   nothing already owns the idea. A second name for something already defined is the expensive
-   version of this mistake.
+2. Extend before you create. Add a note, file, section or term only when nothing already owns the idea.
 3. State each fact once. Other places link to the heading that owns it. When you find the same
    fact in two places, keep the better owner and replace the other copy with a link.
 4. When you move a fact, update every link to it in the same change.
@@ -27,7 +24,7 @@ Start at the existing entry point. Assume the reader has the files, but no chat 
 Can they find the first useful action, recognise success and recover from the likely failure?
 Link the next step where the reader needs it. Use a table only when it makes a choice easier.
 
-Keep a short explanation beside the action. Split a section when it serves another task or changes independently.
+Split a section when it serves another task or changes independently.
 Do not create a second index just to connect two notes.
 
 | Reader needs | Use | Avoid |
@@ -39,18 +36,15 @@ Do not create a second index just to connect two notes.
 
 In Obsidian, reuse properties and backlinks before adding structure. Use a Base for a filtered or sorted collection.
 Embed a section when readers need the same wording in two contexts. Link it when the detail is optional.
-Keep a direct link to the owner or governing rule for readers without the view.
-For example, let a task note own its status. Filter the open view by that status.
-Check that completing the task removes it from the view without a second edit.
+Keep a direct link to the owner for readers without the view.
 
 **Maintenance test:** if one fact changes, where must someone edit it? If the answer names two places,
 link to the owner or derive the second view. Keep ordinary prose when automation would need more maintenance.
 
 ## 3. Open each document with the point
 
-- Give the answer in one self-contained sentence.
+- Open with the decision, the mechanism or the next action in one self-contained sentence.
   "The export runs nightly at 02:00 and takes four minutes" beats "Notes on the export".
-- The body opens with the decision, the mechanism or the next action. Terms and parts follow.
 - Headings state claims or actions. Use only the sections the document needs.
 - A dashboard or hub shows the key facts, the open checks and the links. The content stays in
   the linked documents.
@@ -60,12 +54,10 @@ link to the owner or derive the second view. Keep ordinary prose when automation
 
 ## 4. Cite the source at the claim
 
-Write the way an academic paper does. **A claim a reader cannot check from the text carries a
-pointer to where it stays checkable.** Extract the relevant fact and cite its source.
+A claim that a reader cannot check from the text carries a pointer to where it stays checkable.
 
 1. Link the words that name the evidence or action. Link directly to the passage that supports the claim.
-   A source list helps discovery. It does not show which source supports a claim.
-   For example, link [how to mark an unsettled fact](#5-show-how-sure-each-fact-is) rather than the top of this skill.
+   A source list alone does not show which source supports a claim.
 2. Cite the durable source: the specification, the operator's page, the upstream repo, the
    reviewed pin. Never the PDF in Downloads, the chat that mentioned it, or a local clone path.
 3. Paraphrase. Do not paste.
@@ -95,19 +87,17 @@ Keep required approvals and attribution intact. Never rewrite a quotation or his
 | Configuration | “The job is scheduled nightly.” A schedule does not prove a successful run. |
 
 - Mark what is not settled: "not confirmed", "estimate", "unverified", "not measured".
+  If the evidence exists but you cannot locate it, write "link needed".
   An assertion with no pointer and no such marker is a defect.
 - Label order-of-magnitude numbers.
 - Never shorten a hedge into a fact.
 
 ## Check before you deliver
 
-- [ ] Each new fact has one owner, and the other places link to it.
-- [ ] A new reader can follow the entry point without the chat or a generated view.
+- [ ] Each new fact has one owner, and each checkable claim has a pointer or a marker.
+- [ ] A new reader can find the first action from the entry point and recover if it fails.
 - [ ] Each moved heading has working inbound links. Report any scope you could not check.
-- [ ] The summary and the first lines state the point.
-- [ ] Each checkable claim has a pointer or a marker.
-- [ ] The reader can identify the first action and recover if it fails.
-- [ ] The structure preserves required approvals, uncertainty and recovery steps.
+- [ ] Required approvals, uncertainty and recovery steps are still there.
 
 If a step is ambiguous, read only [Check the action](../controlled-english/SKILL.md#check-the-action-before-shortening-it).
 For documentation tone, read only [Project documentation](../human-writing/SKILL.md#project-documentation).

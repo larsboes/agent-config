@@ -10,9 +10,13 @@ description: Diagnose an observed failure or regression. Test competing causes a
 1. **Stabilize first.** If a live incident still needs mitigation, help restore service first and preserve evidence for later.
 2. **Define the failure.** State expected vs. observed behavior, impact, and scope. Separate observations from the reporter's diagnosis.
 3. **Bound the change.** Identify last known good and first known bad, if available. Compare what changed and what stayed the same, citing paths, timestamps, commits, or command output.
-4. **Run the cheapest discriminating check.** Pick a known-good comparison, minimal reproduction, or timeline check. State what outcome would disprove your leading explanation before running it.
-5. **Explain the mechanism.** State what condition allowed which trigger to produce the failure, separating root condition from immediate trigger. If evidence cannot distinguish causes, say so and name the next discriminating check.
-6. **Recommend the smallest fix.** Prevent recurrence and name how to verify it. Distinguish immediate mitigation from fixing the underlying condition.
+4. **Get one command that fails on this exact failure.** Run it before you form a theory, and keep its output.
+   It must show the reported symptom, not a nearby error. Make it fast and repeatable.
+   Run it against a safe target, so that it cannot overwrite evidence or deliver output. For an intermittent failure, loop it and record the rate.
+   If you cannot build one, say what you tried and work from logs or a timeline. Then mark the cause as less certain.
+5. **Run the cheapest discriminating check.** List the competing causes and what each one predicts. Pick a known-good comparison, minimal reproduction, or timeline check. State what outcome would disprove your leading explanation before running it.
+6. **Explain the mechanism.** State what condition allowed which trigger to produce the failure, separating root condition from immediate trigger. If evidence cannot distinguish causes, say so and name the next discriminating check.
+7. **Recommend the smallest fix.** Prevent recurrence. Verify it with the command from step 4, which must now pass. Distinguish immediate mitigation from fixing the underlying condition.
 
 ## Example: eleven failures on macOS
 

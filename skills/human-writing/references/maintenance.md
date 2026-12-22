@@ -6,7 +6,7 @@ Read this before you update the linter from upstream. It is not needed to use th
 ## Changes to apply again after an update
 
 - `checks.py::check_em_dash` reports a single em dash. Upstream needs at least two and a minimum
-  density, which contradicts the rule in [SKILL.md](../SKILL.md#the-scanner).
+  density, which contradicts the rule in [how to read a result](scanner.md#how-to-read-a-result).
 - `checks.py::check_em_dash` ignores a pair of dashes when one of them joins two numbers.
 - `checks.py::check_ngram_repetition` skips sequences with a single-letter token, such as a unit fragment.
 - `defaults.py::REGISTERS` and `ai_prose_patterns.json` have the extra register `engineering_log`,

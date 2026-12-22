@@ -16,4 +16,5 @@ The modes and the reader-task approach follow the `write` skill in
   the MIT licence. Part D and the notes on technical documents are new.
 - `writing-with-intent.md` records a deliberate choice in the project's writing policy instead of an ignore comment.
 - `anti-hallucination.md` and `registers.md` are condensed from the upstream `SKILL.md`.
+- `SKILL.md` is shortened. The scanner options and the audit format are in `scanner.md` and `writing-audit.md`.
 - [Maintain the linter](references/maintenance.md) lists the changes to the linter.
