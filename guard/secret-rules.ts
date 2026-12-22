@@ -7,6 +7,7 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
+import { parse, shellCommands, type ShellCommand } from "./shell.ts";
 
 // ---- patterns -----------------------------------------------------------
 
@@ -122,6 +123,12 @@ export function matchReason(path: string): string {
 const ENV_NAMESPACE = /\b(?:process|import\.meta|Deno|Bun)\.env\b|\bos\.environ\b|\$env:(?=[A-Za-z_])/g;
 
 /**
+ * A field in a jq string, such as `"\(.key)"`. `.key` looks like a key file there. Only the whole
+ * form counts. It never names a file: unquoted it is a shell syntax error, quoted it is this text.
+ */
+const JQ_INTERPOLATION = /\\\((?:\.[A-Za-z_]\w*)+\)/g;
+
+/**
  * The quoted text of `rex -S HOST send ... '<text>'`. Rex types that text into a pane on another
  * host, so it runs there and cannot read a file on this machine. It is blanked out before the
  * rules run. A local `rex send` (no `-S`) and every other part of the command are still checked.
@@ -165,39 +172,72 @@ function secretPathsIn(command: string): string[] {
 function onlyMentionsSecretPath(command: string, probe: string): boolean {
   const firstWord = (command.trim().split(/[\s;|&(]+/)[0] ?? "").toLowerCase();
   if (firstWord !== "printf" && firstWord !== "echo") return false;
-  return /['"][^'"]*\.(?:env|secrets?)(?:\.[A-Za-z0-9_.-]+)?[^'"]*['"]/.test(probe);
+  if (!/['"][^'"]*\.(?:env|secrets?)(?:\.[A-Za-z0-9_.-]+)?[^'"]*['"]/.test(probe)) return false;
+  // The exemption covers the text that echo and printf write, not the other commands. A command
+  // that runs its input could still open the file.
+  const { commands, complete } = parse(probe);
+  if (!complete || commands.some((c) => RUNS_INPUT.test(basename(c.words[0] ?? "")))) return false;
+  const writers = commands.filter((c) => !c.nested && !c.substitutes && /^(?:echo|printf)$/.test(c.words[0] ?? ""));
+  return secretPathsIn(without(probe, writers)).length === 0;
+}
+
+const RUNS_INPUT = /^(?:xargs|parallel|eval|read|source|\.|ssh|sh|bash|zsh|dash|ksh|python[\d.]*|node|bun|deno|perl|ruby|php|osascript)$/;
+
+/** `text` with the source of these commands blanked out. */
+function without(text: string, commands: ShellCommand[]): string {
+  return commands.reduce((t, c) => t.slice(0, c.start) + " ".repeat(c.end - c.start) + t.slice(c.end), text);
+}
+
+/** Whether a command sets a secret or loads it into the environment without printing it. */
+function setsSecret({ words }: ShellCommand): boolean {
+  const [name, first = ""] = words;
+  if (name === "source" || name === ".") return /\.(?:env|secrets?)\b/.test(first);
+  if (name === "export") return /^[A-Za-z_][A-Za-z0-9_]*=/.test(first);
+  return name === "bw" && /^(?:unlock|encode|generate)$/.test(first);
+}
+
+/**
+ * The command line without the commands at its start that only set or load a secret, such as
+ * `source .env && npm start`. The rest is still checked, so `source .env; base64 .env` is blocked.
+ * A command stays in when it holds a substitution or reads a file, or when a variable that it
+ * exports is used later: `export F=.env; base64 $F`.
+ */
+function withoutSetters(probe: string): string {
+  const { commands, complete } = parse(probe);
+  if (!complete || /^\s*[(#]/.test(probe)) return probe;
+  const used = new Set(shellCommands(probe).flatMap((c) => c.expansions));
+  const outer = commands.filter((c) => !c.nested);
+  const others = outer.findIndex((c) => !setsSecret(c));
+  return without(probe, outer.slice(0, others < 0 ? outer.length : others).filter((c) =>
+    !c.substitutes && !c.readsInput &&
+    !(c.words[0] === "export" && c.words.some((w) => used.has(w.split("=")[0])))));
+}
+
+/** A variable name whose last part names a secret. `MAX_TOKENS`, `SECRET_NAME` and a test
+ * script's `PASS` hold no secret. */
+const SECRET_NAME =
+  /^(?!PASS$)(?:[A-Z0-9_]*_)?(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIALS?|API_?KEY|KEY)(?:\d*$|_(?!(?:FILE|PATH|DIR|NAME|ID|URL|TYPE|COUNT|LENGTH)\b))/;
+
+/** Why a command line prints secret variables, or undefined. */
+function printsSecret(probe: string): string | undefined {
+  for (const { words: [name, ...args], expansions } of shellCommands(probe)) {
+    const secret = expansions.find((v) => SECRET_NAME.test(v));
+    if (secret && /^(?:echo|printf|print)$/.test(name)) return `prints $${secret}`;
+    const dump = name === "set" ? args.length === 0
+      : /^(?:export|declare|typeset)$/.test(name) && args.every((a) => /^-[xpg]+$/.test(a));
+    if (dump) return `\`${[name, ...args].join(" ")}\` prints every variable`;
+  }
 }
 
 export function isSecretReadCommand(command: string): { blocked: boolean; reason?: string } {
   // The command as it should be judged: namespaces that merely contain "env" are
   // blanked out first, so `rg process.env` is not a read of `.env`.
-  const probe = command.replace(REMOTE_REX_MESSAGE, "rex send REMOTE_MESSAGE").replace(ENV_NAMESPACE, "ENV_NAMESPACE");
+  let probe = command.replace(REMOTE_REX_MESSAGE, "rex send REMOTE_MESSAGE").replace(ENV_NAMESPACE, "ENV_NAMESPACE");
+  if (/\bjq\b/.test(probe)) probe = probe.replace(JQ_INTERPOLATION, "JQ_FIELD");
 
-  // Allow `source` — it loads vars into env without printing them
-  if (/^(\s*source\s+|\s*\.\s+)[^\n&|;]*\.(env|secrets?)\b/.test(command)) {
-    // But still check if the same command also tries to cat/grep the file
-    for (const pattern of SECRET_BASH_PATTERNS) {
-      if (pattern.test(probe)) {
-        return { blocked: true, reason: `matches secret-read pattern: ${pattern.source}` };
-      }
-    }
-    return { blocked: false };
-  }
-
-  // Allow `export` — setting vars is not reading
-  if (/^\s*export\s+[A-Za-z_][A-Za-z0-9_]*=/.test(command)) {
-    return { blocked: false };
-  }
-
-  // Allow `bw unlock` (sets session, doesn't read secrets)
-  if (/^\s*bw\s+unlock\b/.test(command)) {
-    return { blocked: false };
-  }
-
-  // Allow `bw encode` / `bw generate`
-  if (/^\s*bw\s+(encode|generate)\b/.test(command)) {
-    return { blocked: false };
-  }
+  const printed = printsSecret(probe);
+  if (printed) return { blocked: true, reason: printed };
+  probe = withoutSetters(probe);
 
   // Check against known secret-leaking patterns
   for (const pattern of SECRET_BASH_PATTERNS) {
