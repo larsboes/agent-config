@@ -70,7 +70,7 @@ An RPC client can draw the widgets itself. Start Pi with `PI_QUESTIONS_CLIENT=pi
 titled `pi-questions/v1 <widget>`, where `<widget>` is `ask`, `quiz`, `quiz-review` or `narrow`.
 The placeholder holds the tool's parameters as JSON. The client answers with the result object
 as JSON. `ask` checks each answer against its question and rejects the whole reply if one does
-not match. [Obsidian Learn](https://github.com/larsboes/obsidian-pi-learn) is such a client.
+not match. [Obsidian Learn](https://github.com/larsboes/obsidian-config/tree/main/plugins/pi-learn) is such a client.
 
 ## Two copies
 

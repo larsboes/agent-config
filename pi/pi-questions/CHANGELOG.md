@@ -3,7 +3,7 @@
 ## [0.1.0] - 2026-12-16
 
 First release as its own package. Before this, `questions.ts` was part of
-[obsidian-pi-learn](https://github.com/larsboes/obsidian-pi-learn).
+[obsidian-pi-learn](https://github.com/larsboes/obsidian-config/tree/main/plugins/pi-learn).
 
 - A Pi package: a `pi` manifest, and the host packages as `peerDependencies`.
 - The tools register at `session_start`, so a second copy loads without a conflict error.
