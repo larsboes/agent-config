@@ -10,14 +10,16 @@ Three [Pi](https://pi.dev) tools for questions only the person at the keyboard c
 
 ## Install
 
+Run this in a clone of [agent-config](https://github.com/larsboes/agent-config):
+
 ```sh
-pi install git:github.com/larsboes/pi-questions@v0.1.0
+pi install ./pi/pi-questions
 ```
 
 Try it for one session without installing it:
 
 ```sh
-pi -e git:github.com/larsboes/pi-questions@v0.1.0
+pi -e ./pi/pi-questions
 ```
 
 ## `ask`
