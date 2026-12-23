@@ -98,12 +98,11 @@ function loadEnvFile(envPath: string, cwd: string): Record<string, string> {
   const vars: Record<string, string> = {};
 
   for (const line of body.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eqIdx = trimmed.indexOf("=");
-    if (eqIdx <= 0) continue;
-    const key = trimmed.slice(0, eqIdx).trim();
-    let value = trimmed.slice(eqIdx + 1).trim();
+    // Skip a line without a valid name. It can be part of a multi-line secret, and env_keys prints names.
+    const assignment = line.trim().match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/);
+    if (!assignment) continue;
+    const key = assignment[1];
+    let value = assignment[2].trim();
     // Strip surrounding quotes
     if ((value.startsWith('"') && value.endsWith('"')) ||
         (value.startsWith("'") && value.endsWith("'"))) {
@@ -301,11 +300,13 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
        */
       const exposedValues: string[] = [];
       const scrub = (text: string): string => {
-        let out = sanitizeOutput(text);
-        for (const value of exposedValues) {
+        // Exact values first, because sanitizeOutput can cut one apart. Longest first, because one
+        // value can contain another.
+        let out = text;
+        for (const value of [...exposedValues].sort((a, b) => b.length - a.length)) {
           if (value) out = out.split(value).join("****");
         }
-        return out;
+        return sanitizeOutput(out);
       };
 
       try {
