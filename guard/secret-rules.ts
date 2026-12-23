@@ -218,7 +218,7 @@ function withoutStoredText(text: string): string {
     ? c.words.length === 1 && c.words[0] === "cat" && !c.substitutes
     : !c.substitutes || (/^(?:git|gh)$/.test(c.words[0]) && !c.readsInput &&
       c.words.every((w, i) => !w.includes("$()") || MESSAGE_OPTION.test(c.words[i - 1]))));
-  return blank(text, commands.filter((c) => !c.nested || onlyMessages).flatMap((c) => c.quotedBodies));
+  return blank(text, commands.filter((c) => !c.nested || onlyMessages).flatMap((c) => c.heredocs.filter((h) => h.quoted)));
 }
 
 const MESSAGE_OPTION = /^(?:-[a-z]*m|--message|--body|-b|--title|--notes)$/;

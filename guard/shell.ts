@@ -22,8 +22,8 @@ export interface ShellCommand {
   substitutes: boolean;
   /** Has a `<` redirection or a heredoc. */
   readsInput: boolean;
-  /** Where the bodies of its quoted heredocs are. The shell passes these on unchanged. */
-  quotedBodies: Span[];
+  /** Where the bodies of its heredocs are. The shell passes on a quoted one unchanged. */
+  heredocs: (Span & { quoted: boolean })[];
   /** Inside a substitution or a heredoc of another command. */
   nested: boolean;
   /** Position in the source. Not meaningful for a nested command. */
@@ -44,7 +44,7 @@ export function parse(src: string): { commands: ShellCommand[]; complete: boolea
   let wordStart = 0;
 
   const current = () => (command ??= {
-    words: [], spans: [], expansions: [], substitutes: false, readsInput: false, quotedBodies: [], nested: false,
+    words: [], spans: [], expansions: [], substitutes: false, readsInput: false, heredocs: [], nested: false,
     start: i, end: i,
   });
   const add = (text: string) => {
@@ -52,7 +52,7 @@ export function parse(src: string): { commands: ShellCommand[]; complete: boolea
     word = (word ?? "") + text;
   };
   const nest = (inner: ReturnType<typeof parse>) => {
-    commands.push(...inner.commands.map((c) => ({ ...c, spans: [], quotedBodies: [], nested: true })));
+    commands.push(...inner.commands.map((c) => ({ ...c, spans: [], heredocs: [], nested: true })));
     complete &&= inner.complete;
   };
 
@@ -130,7 +130,7 @@ export function parse(src: string): { commands: ShellCommand[]; complete: boolea
       body.push(line);
       bodyEnd = i;
     }
-    if (quoted) owner.quotedBodies.push({ start, end: bodyEnd });
+    owner.heredocs.push({ start, end: bodyEnd, quoted });
     if (SHELL.test(posix.basename(owner.words[0] ?? ""))) nest(parse(body.join("\n")));
     else if (!quoted) {
       const inner = parse(`"${body.join("\n").replaceAll('"', '\\"')}"`);
@@ -232,9 +232,10 @@ const ASSIGNMENT = /^\w+\+?=/;
 const WRAPPERS: Record<string, { values?: RegExp; skip?: number }> = {
   command: {},
   builtin: {},
+  arch: {},
   nohup: {},
   exec: { values: /^-a$/ },
-  sudo: { values: /^-[ughpCTDRr]$/ },
+  sudo: { values: /^(?:-[AbBEeHiKklNnPSsVv]*[ughpCTDRrtU]|--(?:user|group|host|prompt|close-from|command-timeout|chdir|chroot|role|type|other-user))$/ },
   env: { values: /^-[uCPS]$/ },
   nice: { values: /^-n$/ },
   timeout: { values: /^-[ks]$/, skip: 1 },

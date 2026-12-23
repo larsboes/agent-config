@@ -20,8 +20,6 @@ test("asks before commands that are hard to undo", () => {
     "git push -f",
     "git push origin +main",
     "git push --force-with-lease",
-    "git branch -D feature",
-    "git rebase -i main",
     "git filter-repo --path x",
     "diskutil eraseDisk APFS X disk4",
     "dd if=img of=/dev/disk4",
@@ -79,6 +77,8 @@ test("allows routine commands", () => {
     "git push origin main",
     "git branch -d merged",
     "git rebase --continue",
+    "git rebase -i main",
+    "git branch -D feature",
     "trash notes",
     "rg -n 'git reset --hard' docs",
     "curl -fsSL https://example.com/x.json | jq .",
@@ -102,4 +102,81 @@ test("allows routine commands", () => {
     "ls | xargs rg -l rm",
     "command -v rm",
   ]) expect(destructiveReason(command), command).toBeUndefined();
+});
+
+test("asks for root on this machine, not on another host", () => {
+  for (const command of [
+    "ssh host sudo systemctl restart x",
+    "ssh -p 22 host 'cd /srv; sudo systemctl restart x && sudo journalctl -n 5'",
+    "ssh host <<'EOF'\nsudo systemctl restart x\nEOF",
+    "rex -S Server run 'df -h; sudo docker ps'",
+    "timeout 60 scripts/node ssh host -- 'df -h; sudo docker ps'",
+    "rg -n 'su|sudo|doas' docs",
+    "rex run -- rg sudo docs",
+    "rex -S dev run -- rg 'git reset --hard' docs",
+    "rex run --split=right -- ssh -t host 'sudo systemctl restart x'",
+  ]) expect(destructiveReason(command), command).toBeUndefined();
+  for (const command of [
+    "sudo true",
+    "ls; sudo ls",
+    "bash -c 'x; sudo y'",
+    "sudo ls && ssh host 'sudo ls'",
+    'ssh host "$(sudo cat /x)"',
+    "ssh host uptime; sudo reboot",
+    "rex send -b 1 'clear; sudo reboot'",
+    "echo 'x\nsudo reboot",
+    "cat <<'EOF' | bash\nsudo reboot\nEOF",
+    "env bash <<'EOF'\nsudo reboot\nEOF",
+    "watch 'date; sudo ls'",
+    "arch -arm64 bash -c 'cd /opt; sudo make install'",
+    "rex run -- sudo reboot",
+    "tmux send-keys 'cd /opt; sudo make install' Enter",
+  ]) expect(destructiveReason(command), command).toBe("runs as root");
+});
+
+test("still asks for destructive commands on another host", () => {
+  for (const command of [
+    "ssh host sudo rm -rf /srv/data",
+    "ssh -o BatchMode=yes host 'sudo rm -rf /srv/data'",
+    "ssh host 'cd /srv; sudo rm -rf data'",
+    "ssh host <<'EOF'\nsudo rm -rf /srv/data\nEOF",
+    "ssh host 'sudo mkfs.ext4 /dev/sda1'",
+    "ssh host 'sudo git -C /srv reset --hard'",
+    "ssh host 'cd /srv; sudo --user root rm -rf old'",
+    "ssh host 'cd /srv; sudo -u root git clean -fd'",
+    "ssh host 'date; sudo -iu deploy git -C /srv/app reset --hard'",
+    "ssh host 'date; sudo -uroot rm -rf old'",
+    "ssh host <<'EOF'\nsudo sh -c 'rm -rf /srv/data'\nEOF",
+    "ssh host <<EOF\nsudo sh -c 'rm -rf /srv/data'\nEOF",
+    "rex -S dev run -- sudo rm -rf /srv/data",
+    "ssh host 'cd /srv; sudo chmod -R 777 .'",
+    "ssh host 'cd /srv; sudo find . -delete'",
+    "ssh host 'cd /srv; sudo sh -c \"rm -rf old\"'",
+    "rex -S Server run 'sudo rm -rf /srv/data'",
+    "scripts/node ssh host -- 'sudo rm -rf /srv/data'",
+    "rex run --split=right -- ssh -t host 'sudo rm -rf /srv/data'",
+  ]) expect(destructiveReason(command), command).toBeString();
+});
+
+test("allows rm -r only on the folder that the same line made with mktemp", () => {
+  for (const command of [
+    'd=$(mktemp -d); cp a "$d"; rm -rf "$d"',
+    "tmp=\"$(mktemp -d /tmp/x.XXXX)\" && rm -rf ${tmp}",
+    "a=$(mktemp -d)\nb=$(mktemp -d)\nrm -rf $a $b",
+  ]) expect(destructiveReason(command), command).toBeUndefined();
+  for (const command of [
+    "rm -rf $d",
+    'd=$(mktemp -d); rm -rf "$d"/*',
+    "d=$(mktemp -d); rm -rf $d/lib",
+    "d=$(mktemp -d); rm -rf $d src",
+    "d=$(mktemp -d); d=$HOME; rm -rf $d",
+    "d=$(mktemp -d); for d in *; do rm -rf $d; done",
+    "d=$HOME; rm -rf $d",
+    'd=$(mktemp -d) make; rm -rf "$d"',
+    'rm -rf "$d"; d=$(mktemp -d)',
+    '(d=$(mktemp -d); make); rm -rf "$d"',
+    'd=$(mktemp -d || pwd); rm -rf "$d"',
+    'cd app && TMPDIR=$(mktemp -d); rm -rf "$TMPDIR"',
+    "ssh dev 'cd app; TMPDIR=$(mktemp -d); make'; rm -rf \"$TMPDIR\"",
+  ]) expect(destructiveReason(command), command).toBeString();
 });
