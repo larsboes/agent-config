@@ -3,7 +3,7 @@ name: pi-handoff
 description: >-
   Run another agent in a visible Rex pane beside you: Pi, Claude Code or Antigravity.
   `handoff start` delegates an implementation task on its own git worktree and branch. `handoff review`
-  gets a read-only code review of the current checkout, by default from another lab than yours. Also use it to choose between a native subagent, a reviewer, a handoff and a council.
+  gets a read-only code review of the current checkout, by default from another lab than yours. Also use it before you start any subagent, to decide whether the task needs one and which: a native subagent, a reviewer, a handoff or a council.
   Needs Rex (REX_BLOCK) and the agent on PATH.
 ---
 
@@ -11,16 +11,29 @@ description: >-
 
 ## Choose who does the work
 
+**Work alone by default.** Most tasks need no other agent. Each one starts cold, needs a full brief, and returns
+claims that you must check. Before you start one, name the gain in one sentence. Valid gains:
+
+- At least two large pieces are independent, touch different files, and the user waits for both.
+- The search covers more files than your context should hold.
+- A risky change needs a review from another lab.
+- Another agent is clearly better at the main part ([Choose the agent](#choose-the-agent)).
+- The user asks for it.
+
+No gain, no agent. "It could run in parallel" is not a gain. Start with one, and check its result before you start the next.
+Look again after each result: stop the split when the rest is small or sequential.
+
 | Job | Use |
 |---|---|
-| Search, or read many files | Your own native subagents |
-| Small, bounded change that nobody needs to watch or steer | A native subagent in Claude Code or Antigravity. Pi's subagents only read, so do it yourself there. Give it its own worktree when another session edits the repo. |
+| Small or sequential task, or a file you can name | Yourself |
+| Search across many files | One native subagent |
+| Bounded change that runs beside your own work and that nobody needs to watch or steer | A native subagent in Claude Code or Antigravity. Pi's subagents only read, so do it yourself there. Give it its own worktree when another session edits the repo. |
 | Review of a risky change | One reviewer from another lab: `handoff review` |
 | Larger implementation task, or one the user wants to watch or give to another model | `handoff start`, on its own worktree |
 | Decision that is expensive or hard to reverse | The `council` skill |
 
 A native subagent usually runs a model from the author's lab and can share its blind spots.
-Do not count it as the independent review of a risky change. Do small jobs yourself.
+Do not count it as the independent review of a risky change.
 
 ### Choose the agent
 
