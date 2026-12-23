@@ -23,9 +23,16 @@ export default function (pi: ExtensionAPI) {
         .map((part: { text?: string }) => part.text ?? "")
         .join("\n")
         .trim();
-      if (text) return text.slice(-4000);
+      if (text) return text.length > 4000 ? `[start cut, full reply in the session file]\n${text.slice(-4000)}` : text;
     }
     return "";
+  }
+
+  /** The provider error that ended the last run. Without it, `last` would show an older reply as the result. */
+  function lastError(ctx: ExtensionContext): string | undefined {
+    const branch = ctx.sessionManager.getBranch() as { message?: { role?: string; stopReason?: string; errorMessage?: string } }[];
+    const message = branch.filter((entry) => entry.message?.role === "assistant").pop()?.message;
+    return message?.stopReason === "error" ? (message.errorMessage ?? "unknown error").slice(0, 500) : undefined;
   }
 
   function write(state: State, ctx: ExtensionContext, extra: Record<string, unknown> = {}) {
@@ -45,7 +52,10 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => write("idle", ctx));
   pi.on("agent_start", async (_event, ctx) => write("busy", ctx));
   pi.on("turn_end", async () => { turns++; });
-  pi.on("agent_settled", async (event, ctx) => write(event.aborted ? "aborted" : "idle", ctx));
+  pi.on("agent_settled", async (event, ctx) => {
+    const error = lastError(ctx);
+    write(event.aborted || error ? "aborted" : "idle", ctx, error ? { error, last: "" } : {});
+  });
   pi.on("ui_prompt_start", async (event, ctx) => write("prompt", ctx, { prompt: { kind: event.kind, title: event.title ?? null } }));
   pi.on("ui_prompt_end", async (_event, ctx) => write(ctx.isIdle() ? "idle" : "busy", ctx));
 }

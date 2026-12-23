@@ -225,7 +225,7 @@ sys.exit(124)
 PY
 }
 
-# Exit 0 = idle, 2 = waiting on a dialog, 3 = aborted, 124 = timeout.
+# Exit 0 = idle, 2 = waiting on a dialog, 3 = aborted or error, 124 = timeout.
 cmd_wait() {
   local name="${1:?usage: handoff wait NAME [SECONDS]}"
   wait_for_states full "${2:-1800}" "$name"

@@ -19,7 +19,7 @@ Two workflows share one driver (`handoff` next to this file) and state under `~/
 
 The driver loads `~/.local/lib/agent-config/repo/pi/handoff-status.ts` after deployment.
 It writes Pi's state to `status.json`: `busy`, `idle`,
-`aborted`, or `prompt` (a dialog waits for a person), plus pi's last reply in `last`.
+`aborted` (also after a provider error, then with `error`), or `prompt` (a dialog waits for a person), plus pi's last reply in `last`.
 `handoff-rules.md` (for `start`) or `review-rules.md` (for `review`) is appended to pi's system
 prompt automatically. Do not repeat those rules in prompts.
 
@@ -60,7 +60,7 @@ handoff start <name> <prompt.md> --repo <repo> [--base main] [--model M] [--thin
 # Workflow B: launch a read-only pi reviewer against the current checkout (sees uncommitted diff)
 handoff review <name> <prompt.md> --repo <repo> [--model M] [--thinking high]
 
-handoff wait <name> 3600                   # exit 0 idle, 2 dialog, 3 aborted, 124 timeout
+handoff wait <name> 3600                   # exit 0 idle, 2 dialog, 3 aborted or error, 124 timeout
 handoff wait-any 120 <name> [<name> ...]    # same exit codes; returns worker name and state
 ```
 
