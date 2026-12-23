@@ -113,7 +113,7 @@ The cases test judgment manually. The automated checks cover file layout and ref
 | [`council`](skills/council/SKILL.md) | Run a council and check its verdict |
 | [`first-principles`](skills/first-principles/SKILL.md) | Separate real constraints from inherited ones |
 | [`modern-web-guidance`](skills/modern-web-guidance/SKILL.md) | Read local guides on current HTML, CSS and JavaScript |
-| [`pi-handoff`](skills/pi-handoff/SKILL.md) | Run a Pi worker or reviewer in a visible pane of the Rex terminal |
+| [`pi-handoff`](skills/pi-handoff/SKILL.md) | Run a Pi worker, or a reviewer from another lab, in a visible pane of the Rex terminal |
 | [`red-team`](skills/red-team/SKILL.md) | Stress-test a proposal, architecture, compliance argument, or sensitive email before committing or sending |
 | [`root-cause`](skills/root-cause/SKILL.md) | Investigate an observed failure, regression, or recurring incident |
 | [`controlled-english`](skills/controlled-english/SKILL.md) | Rewrite instructions so that an agent cannot misread them |

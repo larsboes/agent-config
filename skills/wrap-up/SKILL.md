@@ -22,7 +22,8 @@ The repository's `AGENTS.md` owns the commands. This skill only fixes the order.
    Keep the files outside the repository and give their paths in the report.
 4. **Get a risky change reviewed.** A change is risky when a mistake could lose data, expose a secret, spend money,
    weaken a guard, break a public interface or be hard to undo. The size of the diff does not matter.
-   Use a model from another lab than the author, with `handoff review` from the `pi-handoff` skill. Give it the
+   Use `handoff review` from the `pi-handoff` skill. It picks the reviewer by the calling agent, not by its model. If another agent
+   wrote the change, or yours runs another lab's model, pass `--agent` so that the lab differs. Give it the
    owner's request and the diff, not your reasoning. Check each finding yourself and fix the real ones.
    If no other model is available, or the review stops before its verdict, say so in the report.
 5. **Install.** If the change runs from an installed copy, run the install command from the

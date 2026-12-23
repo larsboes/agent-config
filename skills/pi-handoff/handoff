@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run a pi session in a Rex pane beside the caller, on its own git worktree, and report when it
-# waits for input. Usage: see SKILL.md next to this file.
+# Run a Pi worker on its own git worktree, or a reviewer from any agent, in a Rex pane beside the
+# caller, and report when it waits for input. Usage: see SKILL.md next to this file.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -11,7 +11,9 @@ fi
 [[ -f "$extension" ]] || { echo "handoff: run agent-config/install first" >&2; exit 1; }
 rules="$here/handoff-rules.md"
 review_rules="$here/review-rules.md"
+hook_status="$here/hook-status"
 state_root="${PI_HANDOFF_HOME:-$HOME/.cache/pi-handoff}"
+[[ "$state_root" == /* ]] || state_root="$PWD/$state_root" # the reviewer starts in another folder
 
 die() { printf 'handoff: %s\n' "$*" >&2; exit 1; }
 stamp() { python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"))'; }
@@ -132,13 +134,25 @@ else:
   fi
 }
 
-# Launch a read-only pi reviewer in a visible Rex pane pointed at the current checkout (sees uncommitted diff).
+# The agent that runs this command: the nearest parent process that is one.
+caller_agent() {
+  local pid=$PPID comm
+  while [[ "$pid" =~ ^[0-9]+$ ]] && ((pid > 1)); do
+    comm="$(ps -o comm= -p "$pid" 2>/dev/null)" || return 0
+    case "${comm##*/}" in claude|pi|agy) printf '%s' "${comm##*/}"; return 0 ;; esac
+    pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+  done
+}
+
+# Launch a read-only reviewer in a visible Rex pane pointed at the current checkout (sees uncommitted diff).
+# Without --agent it comes from another lab than the caller: Claude Code for Pi, otherwise Pi.
 cmd_review() {
-  local name="" prompt="" repo="$PWD" model="" thinking=""
+  local name="" prompt="" repo="$PWD" model="" thinking="" agent="" caller=""
   local rex_session="${REX_SESSION:-}"
-  name="${1:-}"; prompt="${2:-}"; shift 2 || die "usage: handoff review NAME PROMPT_FILE [--repo DIR] [--model M] [--thinking L]"
+  name="${1:-}"; prompt="${2:-}"; shift 2 || die "usage: handoff review NAME PROMPT_FILE [--agent pi|claude|agy] [--repo DIR] [--model M] [--thinking L]"
   while (($#)); do
     case "$1" in
+      --agent) agent="$2"; shift 2 ;;
       --repo) repo="$2"; shift 2 ;;
       --model) model="$2"; shift 2 ;;
       --thinking) thinking="$2"; shift 2 ;;
@@ -146,6 +160,12 @@ cmd_review() {
     esac
   done
   [[ -f "$prompt" ]] || die "prompt file not found: $prompt"
+  caller="$(caller_agent)"
+  if [[ -z "$agent" ]]; then
+    case "$caller" in pi) agent=claude ;; *) agent=pi ;; esac
+  fi
+  case "$agent" in pi|claude|agy) ;; *) die "--agent must be pi, claude or agy" ;; esac
+  command -v "$agent" >/dev/null || die "$agent is not on PATH; choose another --agent"
   [[ -n "${REX_BLOCK:-}" ]] || die "requires REX_BLOCK (run inside Rex)"
   [[ -n "$rex_session" ]] || rex_session="$(verified_rex_session)" || exit 1
   local dir; dir="$(dir_of "$name")"
@@ -156,16 +176,35 @@ cmd_review() {
   mkdir -m 700 "$dir"
   cp "$prompt" "$dir/prompt.md"
   local session; session="$(uuidgen | LC_ALL=C tr '[:upper:]' '[:lower:]')"
-  local args=(pi -e "$extension" --append-system-prompt "$review_rules" --session-id "$session" -n "review-$name")
+  local kickoff="Perform the read-only review below. Do not edit any files." args effort=--effort
+  case "$agent" in
+    pi)
+      args=(pi -e "$extension" --append-system-prompt "$review_rules" --session-id "$session" -n "review-$name")
+      effort=--thinking ;;
+    claude)
+      "$hook_status" config claude "$dir/status.json" > "$dir/hooks.json"
+      args=(claude --permission-mode plan --disallowed-tools "Edit,Write,NotebookEdit,ExitPlanMode"
+        --settings "$dir/hooks.json" --append-system-prompt "$(cat "$review_rules")"
+        --session-id "$session" -n "review-$name") ;;
+    agy)
+      # Antigravity reads hooks from each workspace folder and has no option for a system prompt.
+      mkdir -p "$dir/hooks/.agents"
+      "$hook_status" config agy "$dir/status.json" > "$dir/hooks/.agents/hooks.json"
+      args=(agy --mode plan --add-dir "$dir/hooks")
+      kickoff="$(cat "$review_rules")"$'\n\n'"$kickoff" ;;
+  esac
   [[ -n "$model" ]] && args+=(--model "$model")
-  [[ -n "$thinking" ]] && args+=(--thinking "$thinking")
-  local kickoff="Perform the read-only review in the attached file. Do not edit any files."
-  args+=("@$dir/prompt.md" "$kickoff")
+  [[ -n "$thinking" ]] && args+=("$effort" "$thinking")
+  case "$agent" in
+    pi) args+=("@$dir/prompt.md" "$kickoff") ;;
+    claude) args+=("$kickoff"$'\n\n'"$(cat "$dir/prompt.md")") ;;
+    agy) args+=(-i "$kickoff"$'\n\n'"$(cat "$dir/prompt.md")") ;;
+  esac
 
   stamp > "$dir/sent_at"
   local block
   block="$(rex split -s "$rex_session" -b "$REX_BLOCK" --split=right --focus=false --keep-open \
-    --label "review $name" -c "$repo" --json -- \
+    --label "$agent review $name" -c "$repo" --json -- \
     env PI_HANDOFF_STATUS="$dir/status.json" "${args[@]}" |
     python3 -c 'import json, sys; r = json.load(sys.stdin); print(r.get("block_id") or r["block_ids"][0])')"
   printf '%s\n' "$block" > "$dir/block"
@@ -174,7 +213,9 @@ cmd_review() {
   printf '%s\n' "$session" > "$dir/session"
   printf '%s\n' "$rex_session" > "$dir/rex_session"
   printf 'review\n' > "$dir/mode"
-  printf 'started review %s: block %s, repo %s (read-only)\n' "$name" "$block" "$repo"
+  printf '%s\n' "$agent" > "$dir/agent"
+  printf 'started review %s: %s (caller: %s), block %s, repo %s (read-only)\n' \
+    "$name" "$agent" "${caller:-unknown}" "$block" "$repo"
 }
 
 # Wait on the same status records for a single run or an explicit group. Never send input.

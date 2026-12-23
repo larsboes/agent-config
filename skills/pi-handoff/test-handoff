@@ -10,7 +10,7 @@ mkdir "$tmp/bin" "$tmp/repo"
 cat > "$tmp/bin/rex" <<'SH'
 #!/usr/bin/env bash
 case "$1" in
-  split) printf '{"block_ids":["test-child"]}\n' ;;
+  split) printf '%s\n' "$@" > "$PI_HANDOFF_HOME/last-split"; printf '{"block_ids":["test-child"]}\n' ;;
   block) exit 0 ;;
   *) exit 1 ;;
 esac
@@ -20,7 +20,12 @@ cat > "$tmp/bin/uv" <<'SH'
 [[ "$*" == "sync --frozen" ]] || exit 1
 touch setup-ran
 SH
-chmod +x "$tmp/bin/rex" "$tmp/bin/uv"
+cat > "$tmp/bin/ps" <<'SH'
+#!/usr/bin/env bash
+case "$*" in *comm=*) echo "/opt/${FAKE_CALLER:-zsh}" ;; *) echo 1 ;; esac
+SH
+for agent in pi claude agy; do printf '#!/bin/sh\n' > "$tmp/bin/$agent"; done
+chmod +x "$tmp/bin/"*
 
 git -C "$tmp/repo" init -q -b main
 touch "$tmp/repo/uv.lock" "$tmp/prompt.md"
@@ -51,4 +56,62 @@ grep -q "review mode" <<<"$("$handoff" status rev-check)"
 [[ ! -e "$PI_HANDOFF_HOME/rev-check" ]]
 [[ -d "$tmp/repo/.git" ]]
 
-printf '%s\n' 'PASS: dependency setup opt-in, parent untouched, wait requires a completed turn, review mode read-only'
+# The reviewer comes from another lab than the caller, unless --agent names one
+reviewer() { cat "$PI_HANDOFF_HOME/$1/agent"; "$handoff" clean "$1" > /dev/null; }
+printf 'Look at x.\n' > "$tmp/prompt.md"
+for pair in pi:claude claude:pi agy:pi zsh:pi; do
+  FAKE_CALLER="${pair%:*}" "$handoff" review lab "$tmp/prompt.md" --repo "$tmp/repo" > /dev/null
+  [[ "$(reviewer lab)" == "${pair#*:}" ]]
+done
+if "$handoff" review bad "$tmp/prompt.md" --repo "$tmp/repo" --agent gpt 2> /dev/null; then exit 1; fi
+
+# Each hook command that the driver configures writes a status that `wait` accepts
+FAKE_CALLER=pi "$handoff" review c1 "$tmp/prompt.md" --repo "$tmp/repo" --thinking low > /dev/null
+grep -qx -- plan "$PI_HANDOFF_HOME/last-split"
+grep -qx -- --effort "$PI_HANDOFF_HOME/last-split"
+grep -qx 'Look at x.' "$PI_HANDOFF_HOME/last-split"
+hooks="$PI_HANDOFF_HOME/c1/hooks.json"
+event() { jq -r "$2" "$1" > "$tmp/command"; sh "$tmp/command" > /dev/null; }
+event "$hooks" '.hooks.Notification[0].hooks[0].command' <<<'{"hook_event_name":"Notification","message":"Allow?"}'
+rc=0; "$handoff" wait c1 2 > /dev/null || rc=$?
+[[ "$rc" == 2 ]]
+event "$hooks" '.hooks.Stop[0].hooks[0].command' <<<'{"hook_event_name":"Stop","last_assistant_message":"no findings"}'
+grep -q 'no findings' <<<"$("$handoff" wait c1 2)"
+# Not finished: a background task still runs, or only a subagent's tool returned
+event "$hooks" '.hooks.PostToolUse[0].hooks[0].command' <<<'{"hook_event_name":"PostToolUse","agent_id":"sub"}'
+grep -q '"idle"' "$PI_HANDOFF_HOME/c1/status.json"
+event "$hooks" '.hooks.Stop[0].hooks[0].command' <<<'{"hook_event_name":"Stop","last_assistant_message":"waiting","background_tasks":[{"id":"1"}]}'
+rc=0; "$handoff" wait c1 1 > /dev/null 2>&1 || rc=$?
+[[ "$rc" == 124 ]]
+event "$hooks" '.hooks.Interrupt[0].hooks[0].command' <<<'{"hook_event_name":"Interrupt"}'
+rc=0; "$handoff" wait c1 2 > /dev/null || rc=$?
+[[ "$rc" == 3 ]]
+event "$hooks" '.hooks.StopFailure[0].hooks[0].command' <<<'{"hook_event_name":"StopFailure","error":"rate_limit"}'
+rc=0; "$handoff" wait c1 2 > "$tmp/out" || rc=$?
+[[ "$rc" == 3 ]]
+grep -q rate_limit "$tmp/out"
+
+"$handoff" review a1 "$tmp/prompt.md" --repo "$tmp/repo" --agent agy > /dev/null
+hooks="$PI_HANDOFF_HOME/a1/hooks/.agents/hooks.json"
+printf '%s\n' '{"type":"PLANNER_RESPONSE","content":"old"}' '{"type":"USER_INPUT","content":"q"}' \
+  '{"type":"PLANNER_RESPONSE","content":"agy verdict"}' '{"type":"GENERIC","content":"x"}' > "$tmp/transcript"
+stop() { event "$hooks" '."handoff-status".Stop[0].command' <<<"{\"hookEventName\":\"Stop\",\"conversationId\":\"$1\",\"rootConversationId\":\"root\",\"fullyIdle\":$2,\"terminationReason\":\"$3\",\"transcriptPath\":\"$tmp/transcript\"}"; }
+stop child true NO_TOOL_CALL   # a subagent that finishes is not the review
+[[ ! -e "$PI_HANDOFF_HOME/a1/status.json" ]]
+stop root false NO_TOOL_CALL
+rc=0; "$handoff" wait a1 1 > /dev/null 2>&1 || rc=$?
+[[ "$rc" == 124 ]]
+stop root true NO_TOOL_CALL
+grep -q 'agy verdict' <<<"$("$handoff" wait a1 2)"
+# A follow-up typed in the pane makes the old reply stale
+event "$hooks" '."handoff-status".PreInvocation[0].command' <<<'{"hookEventName":"PreInvocation","conversationId":"root","rootConversationId":"root"}'
+rc=0; "$handoff" wait a1 1 > /dev/null 2>&1 || rc=$?
+[[ "$rc" == 124 ]]
+printf '{"type":' >> "$tmp/transcript" # a line still being written
+stop root true NO_TOOL_CALL
+grep -q 'agy verdict' <<<"$("$handoff" wait a1 2)"
+stop root true ERROR
+rc=0; "$handoff" wait a1 2 > /dev/null || rc=$?
+[[ "$rc" == 3 ]]
+
+printf '%s\n' 'PASS: dependency setup opt-in, parent untouched, wait requires a completed turn, review mode read-only, reviewer from another lab, Claude and Antigravity status'

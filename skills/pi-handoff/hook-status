@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Write the state of a Claude Code or Antigravity reviewer to the file that `handoff wait` reads.
+
+  hook-status config claude|agy STATUS    print the hook settings for one launch
+  hook-status event STATUS                handle one hook event (JSON on stdin)
+
+Pi writes the same file with pi/handoff-status.ts. Antigravity has no event for a permission
+dialog, so its state stays "busy" while one is open. Only the reviewer that `handoff` starts gets
+these hooks. A failure exits 0 with `{}`: it must not stop the reviewer.
+"""
+
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+
+LIMIT = 4000
+CLAUDE_EVENTS = {
+    "UserPromptSubmit": None,
+    "PostToolUse": None,
+    "PostToolUseFailure": None,
+    "Notification": "permission_prompt|elicitation_dialog",
+    "Stop": None,
+    "StopFailure": None,
+    "Interrupt": None,
+}
+AGY_EVENTS = ("PreInvocation", "Stop")
+
+
+def config(agent, status):
+    script = shlex.quote(str(Path(__file__).resolve()))
+    hook = {
+        "type": "command",
+        "command": f"{script} event {shlex.quote(status)}",
+        "timeout": 10,
+    }
+    if agent == "agy":
+        return {"handoff-status": {event: [hook] for event in AGY_EVENTS}}
+    return {
+        "hooks": {
+            event: [{"hooks": [hook]} | ({"matcher": matcher} if matcher else {})]
+            for event, matcher in CLAUDE_EVENTS.items()
+        }
+    }
+
+
+def agy_reply(transcript):
+    """The last text that the model wrote after the last user message."""
+    reply = ""
+    for line in Path(transcript).read_text().splitlines():
+        try:
+            step = json.loads(line)
+        except ValueError:  # a line that is still being written
+            continue
+        if step.get("type") == "USER_INPUT":
+            reply = ""
+        elif step.get("type") == "PLANNER_RESPONSE" and step.get("content"):
+            reply = step["content"]
+    return reply
+
+
+def state_of(event):
+    """(state, last reply, error) for one event, or None when it says nothing about the session."""
+    name = event.get("hook_event_name") or event.get("hookEventName")
+    if "conversationId" in event:
+        # Subagents of Antigravity fire the same events.
+        if event["conversationId"] != event.get(
+            "rootConversationId", event["conversationId"]
+        ):
+            return None
+        if name != "Stop" or not event.get("fullyIdle", True):
+            return "busy", None, None
+        reason = event.get("terminationReason", "NO_TOOL_CALL")
+        if reason != "NO_TOOL_CALL" or event.get("error"):
+            return "aborted", "", event.get("error") or reason
+        return "idle", agy_reply(event["transcriptPath"]), None
+    if name == "Notification":
+        return "prompt", None, None
+    if event.get("agent_id"):  # a tool call of a subagent
+        return None
+    if name == "Interrupt":
+        return "aborted", "", "interrupted by the user"
+    if name == "StopFailure":
+        error = event.get("error_details") or event.get("error") or "unknown error"
+        return "aborted", "", str(error)
+    if name == "Stop" and event.get("background_tasks"):
+        return "busy", None, None  # Claude continues when the task reports back.
+    if name == "Stop":
+        return "idle", event.get("last_assistant_message") or "", None
+    return "busy", None, None
+
+
+def record(status, event):
+    result = state_of(event)
+    if result is None:
+        return
+    state, last, error = result
+    try:
+        old = json.loads(status.read_text())
+    except (OSError, ValueError):
+        old = {}
+    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    body = {
+        "state": state,
+        "at": now.replace("+00:00", "Z"),
+        "turns": old.get("turns", 0) + (state in ("idle", "aborted")),
+        "session": event.get("transcript_path") or event.get("transcriptPath"),
+    }
+    if last is not None:
+        cut = "[start cut, full reply in the session file]\n"
+        body["last"] = cut + last[-LIMIT:] if len(last) > LIMIT else last
+    if error:
+        body["error"] = error[:500]
+    if state == "prompt":
+        body["prompt"] = {"title": event.get("message")}
+    temp = status.with_name(f"{status.name}.{os.getpid()}.tmp")
+    temp.write_text(json.dumps(body, indent=2))
+    temp.replace(status)
+
+
+def main():
+    match sys.argv[1:]:
+        case ["config", ("claude" | "agy") as agent, status]:
+            print(json.dumps(config(agent, status), indent=2))
+        case ["event", status]:
+            try:
+                record(Path(status), json.load(sys.stdin))
+            except Exception as error:  # noqa: BLE001 - see the docstring
+                print(f"hook-status: {error}", file=sys.stderr)
+            print("{}")
+        case _:
+            sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

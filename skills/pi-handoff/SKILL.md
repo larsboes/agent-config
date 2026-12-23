@@ -1,27 +1,43 @@
 ---
 name: pi-handoff
 description: >-
-  Run a pi agent in a visible Rex pane beside you in one of two workflows:
-  (A) delegate an implementation task on its own git worktree and branch (`handoff start`),
-  or (B) launch a read-only pi reviewer against your current checkout (`handoff review`)
-  for targeted or general code review while the user watches and interacts.
-  Needs Rex (REX_BLOCK) and pi on PATH.
+  Run another agent in a visible Rex pane beside you: delegate an implementation task to Pi on its
+  own git worktree and branch (`handoff start`), or get a read-only code review of the current
+  checkout from Pi, Claude Code or Antigravity (`handoff review`), by default from another lab than
+  yours. Also use it to choose between a native subagent, a reviewer, a handoff and a council.
+  Needs Rex (REX_BLOCK) and the agent on PATH.
 ---
 
 # pi handoff
+
+## Choose who does the work
+
+| Job | Use |
+|---|---|
+| Search, or read many files | Your own native subagents |
+| Review of a risky change | One reviewer from another lab: `handoff review` |
+| Separate implementation task | `handoff start`, on its own worktree |
+| Decision that is expensive or hard to reverse | The `council` skill |
+
+A native subagent usually runs a model from the author's lab and can share its blind spots.
+Do not count it as the independent review of a risky change. Do small jobs yourself.
+
+## Workflows
 
 Two workflows share one driver (`handoff` next to this file) and state under `~/.cache/pi-handoff/<name>/`:
 
 | Workflow | Command | Worktree | Best for |
 |---|---|---|---|
 | **A. Delegate implementation** | `handoff start <name> <prompt.md> --repo <repo>` | Fresh git worktree + `handoff/<name>` branch | Self-contained tasks pi implements while you review |
-| **B. Read-only review** | `handoff review <name> <prompt.md> --repo <repo>` | None (points at current checkout; read-only by prompt rules, not OS sandbox) | You implement, then pi runs targeted + general reviews of your diff |
+| **B. Read-only review** | `handoff review <name> <prompt.md> --repo <repo> [--agent pi\|claude\|agy]` | None (points at current checkout; read-only by prompt rules and plan mode, not OS sandbox) | You implement, then another agent reviews your diff |
 
-The driver loads `~/.local/lib/agent-config/repo/pi/handoff-status.ts` after deployment.
-It writes Pi's state to `status.json`: `busy`, `idle`,
-`aborted` (also after a provider error, then with `error`), or `prompt` (a dialog waits for a person), plus pi's last reply in `last`.
-`handoff-rules.md` (for `start`) or `review-rules.md` (for `review`) is appended to pi's system
-prompt automatically. Do not repeat those rules in prompts.
+`status.json` holds the agent's state: `busy`, `idle`, `aborted` (also after an interrupt or a provider error,
+then with `error`), or `prompt` (a dialog waits for a person), plus the last reply in `last`.
+For Pi, the driver loads `~/.local/lib/agent-config/repo/pi/handoff-status.ts`, which writes it.
+For Claude Code and Antigravity, [`hook-status`](hook-status) writes it.
+
+The driver passes `handoff-rules.md` (for `start`) or `review-rules.md` (for `review`) to the agent. They go into the
+system prompt of Pi and Claude Code, and into the first message for Antigravity. Do not repeat those rules in prompts.
 
 ## 1. Write the prompt
 
@@ -57,8 +73,8 @@ the driver resolves its session from `rex whoami` and refuses to launch on a blo
 # Workflow A: delegate implementation on a fresh worktree
 handoff start <name> <prompt.md> --repo <repo> [--base main] [--model M] [--thinking high] [--setup auto|CMD|none]
 
-# Workflow B: launch a read-only pi reviewer against the current checkout (sees uncommitted diff)
-handoff review <name> <prompt.md> --repo <repo> [--model M] [--thinking high]
+# Workflow B: launch a read-only reviewer against the current checkout (sees uncommitted diff)
+handoff review <name> <prompt.md> --repo <repo> [--agent pi|claude|agy] [--model M] [--thinking high]
 
 handoff wait <name> 3600                   # exit 0 idle, 2 dialog, 3 aborted or error, 124 timeout
 handoff wait-any 120 <name> [<name> ...]    # same exit codes; returns worker name and state
@@ -68,6 +84,12 @@ handoff wait-any 120 <name> [<name> ...]    # same exit codes; returns worker na
 right without changing focus. It does not install dependencies by default. Pass `--setup auto`
 to install or fetch from a lockfile (bun, pnpm, npm, uv, cargo), or `--setup CMD` for an explicit
 command. Only opt in for trusted projects; see `setup.log`.
+
+`review` without `--agent` starts Claude Code when Pi calls it, and Pi otherwise. The start line names the choice.
+It looks at the calling agent, not at its model or at who wrote the change. Pass `--agent` when another agent
+wrote the change, or when the caller or Pi runs a model from an unusual lab. Claude Code and Antigravity review in plan mode.
+Antigravity reports no permission dialog, and no agent reports its folder trust question. `wait` then ends
+with 124, so inspect `handoff screen <name>` and leave the answer to the user.
 
 You can type directly in the worker pane. The caller can check `handoff status` without blocking, use a bounded `handoff wait`, or pass only the outstanding
 workers to `handoff wait-any` to return when one needs attention. `wait-any` prioritizes dialogs
