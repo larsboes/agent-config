@@ -7,7 +7,7 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { parse, shellCommands, type ShellCommand } from "./shell.ts";
+import { parse, shellCommands, type ShellCommand, type Span } from "./shell.ts";
 
 // ---- patterns -----------------------------------------------------------
 
@@ -151,7 +151,9 @@ const REMOTE_REX_MESSAGE =
  */
 function secretPathsIn(command: string): string[] {
   const found = new Set<string>();
-  for (const token of command.split(/[\s'"`|;&()<>=,:\[\]{}$\\]+/)) {
+  // "credentials." before a space is the end of a sentence, not a file.
+  const text = command.replace(/(credentials?|token|secret)\.(?=\s|$)/gi, "$1");
+  for (const token of text.split(/[\s'"`|;&()<>=,:\[\]{}$\\]+/)) {
     if (token.length < 3) continue;
     if (isSecretPath(token)) found.add(token);
   }
@@ -185,7 +187,79 @@ const RUNS_INPUT = /^(?:xargs|parallel|eval|read|source|\.|ssh|sh|bash|zsh|dash|
 
 /** `text` with the source of these commands blanked out. */
 function without(text: string, commands: ShellCommand[]): string {
-  return commands.reduce((t, c) => t.slice(0, c.start) + " ".repeat(c.end - c.start) + t.slice(c.end), text);
+  return blank(text, commands);
+}
+
+/** `text` with these parts replaced by spaces, so that every other position stays the same. */
+function blank(text: string, spans: Span[]): string {
+  return spans.reduce((t, { start, end }) => t.slice(0, start) + " ".repeat(end - start) + t.slice(end), text);
+}
+
+/** Commands that store or pass on the text of a heredoc and cannot run it or open a file that it names. */
+function onlyStoresText({ words }: ShellCommand): boolean {
+  const [name, ...args] = words;
+  if (/^(?:cat|tee|echo|cd|mkdir)$/.test(name ?? "")) return true;
+  if (name === "gh") return /^(?:pr|issue|release)$/.test(args[0] ?? "");
+  if (name !== "git") return false;
+  const [command = "", ...rest] = args[0] === "-C" ? args.slice(2) : args;
+  return /^(?:add|commit|push|fetch|status)$/.test(command) && !rest.some((w) => w.startsWith("--path"));
+}
+
+/**
+ * `text` without its quoted heredocs, such as a note or a commit message. It applies only when every
+ * command in the line is in onlyStoresText(), because any other command could run the text.
+ */
+function withoutStoredText(text: string): string {
+  const { commands, complete } = parse(text);
+  if (!complete || !commands.every(onlyStoresText)) return text;
+  // `$(cat <<'EOF' ...)` turns its text into an argument. That is a message only after one of these
+  // options. Anywhere else it can name a file to open.
+  const onlyMessages = commands.every((c) => c.nested
+    ? c.words.length === 1 && c.words[0] === "cat" && !c.substitutes
+    : !c.substitutes || (/^(?:git|gh)$/.test(c.words[0]) && !c.readsInput &&
+      c.words.every((w, i) => !w.includes("$()") || MESSAGE_OPTION.test(c.words[i - 1]))));
+  return blank(text, commands.filter((c) => !c.nested || onlyMessages).flatMap((c) => c.quotedBodies));
+}
+
+const MESSAGE_OPTION = /^(?:-[a-z]*m|--message|--body|-b|--title|--notes)$/;
+
+const JQ_FLAG = /^(?:-[rcnsSjaeCMR]+|--(?:raw-output|compact-output|null-input|slurp|sort-keys|join-output|exit-status|raw-input|tab))$/;
+
+/** The position of the filter in a `jq` or `gh --jq` command. An option that is not listed here gives -1. */
+function jqFilterIndex(words: string[]): number {
+  if (words[0] === "gh") {
+    const at = words.findIndex((w) => /^(?:--jq|-q)$/.test(w));
+    return at < 0 ? words.findIndex((w) => w.startsWith("--jq=")) : at + 1;
+  }
+  if (words[0] !== "jq") return -1;
+  let at = 1;
+  while (words[at]?.startsWith("-")) {
+    if (/^--arg(?:json)?$/.test(words[at])) at += 3;
+    else if (JQ_FLAG.test(words[at])) at += 1;
+    else return -1;
+  }
+  return at;
+}
+
+/**
+ * `text` with the code of each jq filter blanked out. There, `.key` and `.env` are fields, not files.
+ * The strings in a filter stay, because jq can print them into another command.
+ */
+function withoutJqFilters(text: string): string {
+  return parse(text).commands.reduce((t, { words, spans }) => {
+    const at = jqFilterIndex(words);
+    const span = spans[at];
+    if (!span || words[at].includes("$()")) return t;
+    const source = t.slice(span.start, span.end);
+    if (/^[^']*\\?"/.test(source) || printsEnvironment(words[at])) return t;
+    const strings = source.replace(/"(?:[^"\\]|\\.)*"|[^"]/gs, (part) => (part.length > 1 ? part : " "));
+    return t.slice(0, span.start) + strings + t.slice(span.end);
+  }, text);
+}
+
+/** Whether a jq filter uses `env` or `$ENV`. `{env}` and `.env` are fields. */
+function printsEnvironment(filter: string): boolean {
+  return /\$ENV\b|(?<![.\w$])env\b(?!\s*:)/.test(filter.replace(/([{,]\s*)env(?=\s*[,}])/g, "$1"));
 }
 
 /** Whether a command sets a secret or loads it into the environment without printing it. */
@@ -237,7 +311,7 @@ export function isSecretReadCommand(command: string): { blocked: boolean; reason
 
   const printed = printsSecret(probe);
   if (printed) return { blocked: true, reason: printed };
-  probe = withoutSetters(probe);
+  probe = withoutSetters(withoutJqFilters(withoutStoredText(probe)));
 
   // Check against known secret-leaking patterns
   for (const pattern of SECRET_BASH_PATTERNS) {

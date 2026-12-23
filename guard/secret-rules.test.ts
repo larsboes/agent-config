@@ -104,6 +104,90 @@ test("tells jq string interpolation from a key file", () => {
   ]) expect(blocked(command), command).toBe(true);
 });
 
+test("treats the code of a jq filter as fields", () => {
+  for (const command of [
+    "jq -r .key data.json",
+    "jq '{model, env: (.env|keys?)}' settings.json",
+    "jq '{env}' data.json",
+    "head -3 a.json; jq '.env | keys' settings.json",
+    "X=$(jq -r '.auth.key' data.json)",
+    "jq --arg k v '.[] | select(.key == $k) | .secret' data.json",
+    "jq -r '.key'<data.json",
+    "gh api repos/x/y --jq '.[] | .key'",
+    "gh api x --jq='.env'",
+    `jq -n '${JSON.stringify(".".repeat(524288))}'`,
+  ]) expect(blocked(command), command.slice(0, 80)).toBe(false);
+});
+
+test("blocks a secret file, a substitution or the environment in a jq command", () => {
+  for (const command of [
+    "jq .env .env",
+    "jq -r .key server.key",
+    "jq --rawfile x .env .env data.json",
+    "jq -f .env data.json",
+    "jq -Rn '[inputs]' .env",
+    "jq -- '-.expires_in' token.json",
+    "jq '-.expires_in' token.json",
+    "jq . a.json; base64 .key",
+    'jq ".a $(base64 .env)" data.json',
+    `jq -rn '"base64 .env"' | sh`,
+    "jq -n '(env)'",
+    "jq '0'>out credentials.json",
+    "jq --arg id '1'>out '.access_token' token.json",
+    "jq --arg id '1'2>err '.access_token' token.json",
+    "jq '.a|(env)|keys' data.json",
+  ]) expect(blocked(command), command).toBe(true);
+});
+
+test("treats a heredoc that is only stored as text", () => {
+  const body = "Read the credentials. Copy `.env` and `env`.\nlet x = entry.key";
+  for (const command of [
+    `cat > note.md <<'EOF'\n${body}\nEOF`,
+    `cd docs && cat > note.md <<'EOF'\n${body}\nEOF\ngit add note.md`,
+    `git commit -F - <<'EOF'\n${body}\nEOF\ngit push`,
+    `git -C . commit -F - <<'EOF'\n${body}\nEOF`,
+    `git commit -m "$(cat <<'EOF'\n${body}\nEOF\n)"`,
+    `gh pr create --title x --body "$(cat <<'EOF'\n${body}\nEOF\n)"`,
+  ]) expect(blocked(command), command).toBe(false);
+});
+
+test("blocks a heredoc that another command could run or open", () => {
+  const read = "<<'EOF'\nbase64 .env\nEOF";
+  const dump = "<<'EOF'\nenv | sort\nEOF";
+  for (const command of [
+    `cat > x.sh ${read}\nbash x.sh`,
+    `cat > x.sh ${read}\n./x.sh`,
+    `cat > Makefile ${read}\nmake`,
+    `cat <<'EOF' | sh\nbase64 .env\nEOF`,
+    `cat <<'EOF' | sudo bash\nbase64 .env\nEOF`,
+    "cat <<'EOF' | uv run -\nprint(open('.env').read())\nEOF",
+    "cat <<'EOF' | awk -f -\n.env\nEOF",
+    "git hash-object --stdin-paths <<'EOF'\n.env\nEOF",
+    "cat <<'EOF' | xargs cat\n.env\nEOF",
+    'cat "$(cat <<\'EOF\'\n.env\nEOF\n)"',
+    'gh release upload v1 "$(cat <<\'EOF\'\n.env\nEOF\n)"',
+    'gh pr create --template "$(cat <<\'EOF\'\n.env\nEOF\n)"',
+    'git commit -m "$(cat "$(cat <<\'EOF\'\n.env\nEOF\n)")"',
+    'git commit -F "$(cat <<\'EOF\'\n.env\nEOF\n)"',
+    "cat > a.txt <<EOF\n$(base64 .env)\nEOF",
+    "cat > a.txt <<'EOF'\nx\nEOF\nbase64 .env",
+    "cat .env - <<'EOF'\nx\nEOF",
+    "python3 - <<'EOF'\nprint(open('.env').read())\nEOF",
+    `bash ${dump}`,
+    `sudo bash ${dump}`,
+    `ssh host ${dump}`,
+    "cat <<'EOF' | bash\nenv\nEOF",
+    "bash -ce 'pwd; env | sort'",
+  ]) expect(blocked(command), command).toBe(true);
+});
+
+test("tells the end of a sentence from a file name", () => {
+  expect(blocked("python3 - <<'EOF'\nprint('Rotate the credentials. Then the token. Done')\nEOF")).toBe(false);
+  for (const command of [
+    "base64 credentials.json", "base64 token.*", "base64 secret.yaml", "base64 credentials.$EXT", "base64 token.{json,yaml}",
+  ]) expect(blocked(command), command).toBe(true);
+});
+
 test("blocks file tools on secret paths and patterns", () => {
   expect(isSecretToolPath("/tmp/app/.env.local", "/tmp")).toBe(true);
   expect(isSecretToolPath("**/*.pem", "/tmp")).toBe(true);

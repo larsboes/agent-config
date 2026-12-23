@@ -6,15 +6,24 @@
 
 import { posix } from "node:path";
 
+export interface Span {
+  start: number;
+  end: number;
+}
+
 export interface ShellCommand {
   /** The words without quotes, assignments kept, redirections left out. "$()" stands for a substitution. */
   words: string[];
+  /** Where each word is in the source. Empty when the command comes from text that was parsed again. */
+  spans: Span[];
   /** Variables whose value the command expands. `${#X}` and `${X:+text}` do not count. */
   expansions: string[];
   /** Holds `$(...)`, backticks or `<(...)`. */
   substitutes: boolean;
   /** Has a `<` redirection or a heredoc. */
   readsInput: boolean;
+  /** Where the bodies of its quoted heredocs are. The shell passes these on unchanged. */
+  quotedBodies: Span[];
   /** Inside a substitution or a heredoc of another command. */
   nested: boolean;
   /** Position in the source. Not meaningful for a nested command. */
@@ -32,27 +41,29 @@ export function parse(src: string): { commands: ShellCommand[]; complete: boolea
   // The command and the word being read. A substitution saves and restores them.
   let command: ShellCommand | undefined;
   let word: string | undefined;
+  let wordStart = 0;
 
   const current = () => (command ??= {
-    words: [], expansions: [], substitutes: false, readsInput: false, nested: false, start: i, end: i,
+    words: [], spans: [], expansions: [], substitutes: false, readsInput: false, quotedBodies: [], nested: false,
+    start: i, end: i,
   });
   const add = (text: string) => {
     current();
     word = (word ?? "") + text;
   };
   const nest = (inner: ReturnType<typeof parse>) => {
-    commands.push(...inner.commands.map((c) => ({ ...c, nested: true })));
+    commands.push(...inner.commands.map((c) => ({ ...c, spans: [], quotedBodies: [], nested: true })));
     complete &&= inner.complete;
   };
 
   function substitution() {
     current().substitutes = true;
-    const saved = { command, word };
+    const saved = { command, word, wordStart };
     const first = commands.length;
     command = word = undefined;
     list(true);
     for (const c of commands.slice(first)) c.nested = true;
-    ({ command, word } = saved);
+    ({ command, word, wordStart } = saved);
     add("$()");
   }
 
@@ -105,6 +116,8 @@ export function parse(src: string): { commands: ShellCommand[]; complete: boolea
 
   function heredoc(owner: ShellCommand, delimiter: string, quoted: boolean, tabs: boolean) {
     const body: string[] = [];
+    const start = i;
+    let bodyEnd = i;
     for (;;) {
       if (i >= src.length) {
         complete = false;
@@ -115,7 +128,9 @@ export function parse(src: string): { commands: ShellCommand[]; complete: boolea
       i = Math.min(end + 1, src.length);
       if ((tabs ? line.replace(/^\t+/, "") : line) === delimiter) break;
       body.push(line);
+      bodyEnd = i;
     }
+    if (quoted) owner.quotedBodies.push({ start, end: bodyEnd });
     if (SHELL.test(posix.basename(owner.words[0] ?? ""))) nest(parse(body.join("\n")));
     else if (!quoted) {
       const inner = parse(`"${body.join("\n").replaceAll('"', '\\"')}"`);
@@ -130,7 +145,10 @@ export function parse(src: string): { commands: ShellCommand[]; complete: boolea
     let quoted = false;
     const endWord = () => {
       if (word === undefined) return;
-      if (next === "word") current().words.push(word);
+      if (next === "word") {
+        current().words.push(word);
+        current().spans.push({ start: wordStart, end: i });
+      }
       else if (next !== "target") heredocs.push([current(), word, quoted, next === "heredoc-tabs"]);
       word = undefined;
       next = "word";
@@ -143,7 +161,7 @@ export function parse(src: string): { commands: ShellCommand[]; complete: boolea
       next = "word";
     };
     const redirection = () => {
-      if (word !== undefined && /^\d+$/.test(word)) word = undefined;
+      if (!quoted && word !== undefined && /^\d+$/.test(word)) word = undefined;
       endWord();
       current();
       const [operator] = /^(?:<<<|<<-?|<[&>]?|&?>[>|&]?)/.exec(src.slice(i, i + 3))!;
@@ -154,6 +172,7 @@ export function parse(src: string): { commands: ShellCommand[]; complete: boolea
 
     while (i < src.length) {
       const c = src[i];
+      if (word === undefined) wordStart = i;
       if (c === "\\") {
         if (src[i + 1] !== "\n") {
           quoted = true;
