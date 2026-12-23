@@ -22,6 +22,25 @@ description: >-
 A native subagent usually runs a model from the author's lab and can share its blind spots.
 Do not count it as the independent review of a risky change. Do small jobs yourself.
 
+### Choose the agent
+
+Match the agent to the main risk of the task. This is a starting point from use, not a benchmark.
+The caller's own choice, the user's request and a used-up quota come first.
+
+| Main part of the task | First choice | `--agent` |
+|---|---|---|
+| Build across several files, research with sources, 3D and scenes in code | Claude Code, or a native subagent when Claude is the caller | `claude` |
+| New interface ideas, a visual refresh, making a system faster | Antigravity | `agy` |
+| Judge images, 3D renders, photos or video. Review a change. Think through a design before the build | Pi with `gpt-6.3-astra` | `pi` |
+
+- **Split a task that needs two strengths.** One agent proposes, another builds, and a third lab reviews. Give each step its own prompt.
+- **One owner per file.** Two agents may compare ideas, but only one writes the code.
+- **An idea is not a decision.** Interface ideas come back as images or a small page with invented data. The user or the caller chooses before the build.
+- **A faster system needs numbers.** Ask for the same measurement before and after, each run twice.
+- **Private media stays local.** All three send what they see to their provider. Give them media only when the project's rules allow it.
+- **Update this table from results.** Change a row after a comparison on the same task, and name the evidence in the commit.
+  Not compared yet: Claude Code and Pi on photos and video.
+
 ## Workflows
 
 Both commands take `--agent pi|claude|agy` and share one driver (`handoff` next to this file) and state under `~/.cache/pi-handoff/<name>/`:
