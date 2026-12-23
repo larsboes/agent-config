@@ -65,6 +65,19 @@ for pair in pi:claude claude:pi agy:pi zsh:pi; do
 done
 if "$handoff" review bad "$tmp/prompt.md" --repo "$tmp/repo" --agent gpt 2> /dev/null; then exit 1; fi
 
+# A worker starts on its own worktree, may edit there, and is Pi unless --agent names another one
+[[ "$(cat "$PI_HANDOFF_HOME/default/agent")" == pi ]]
+for agent in claude agy; do
+  "$handoff" start "w-$agent" "$tmp/prompt.md" --repo "$tmp/repo" --agent "$agent" > /dev/null
+  grep -qx -- auto "$PI_HANDOFF_HOME/last-split"
+  grep -qx -- "$tmp/repo-w-$agent\|/private$tmp/repo-w-$agent" "$PI_HANDOFF_HOME/last-split"
+  if grep -qx -- 'plan\|--disallowed-tools' "$PI_HANDOFF_HOME/last-split"; then exit 1; fi
+  "$handoff" clean "w-$agent" > /dev/null
+  git -C "$tmp/repo" rev-parse -q --verify "handoff/w-$agent" > /dev/null
+done
+if "$handoff" start bad "$tmp/prompt.md" --repo "$tmp/repo" --agent claude --control 2> /dev/null; then exit 1; fi
+if "$handoff" review bad "$tmp/prompt.md" --repo "$tmp/repo" --base main 2> /dev/null; then exit 1; fi
+
 # Each hook command that the driver configures writes a status that `wait` accepts
 FAKE_CALLER=pi "$handoff" review c1 "$tmp/prompt.md" --repo "$tmp/repo" --thinking low > /dev/null
 grep -qx -- plan "$PI_HANDOFF_HOME/last-split"

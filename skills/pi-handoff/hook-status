@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Write the state of a Claude Code or Antigravity reviewer to the file that `handoff wait` reads.
+"""Write the state of a handed-off Claude Code or Antigravity session to the file that `handoff wait` reads.
 
   hook-status config claude|agy STATUS    print the hook settings for one launch
   hook-status event STATUS                handle one hook event (JSON on stdin)
 
 Pi writes the same file with pi/handoff-status.ts. Antigravity has no event for a permission
-dialog, so its state stays "busy" while one is open. Only the reviewer that `handoff` starts gets
-these hooks. A failure exits 0 with `{}`: it must not stop the reviewer.
+dialog, so its state stays "busy" while one is open. Only the sessions that `handoff` starts
+get these hooks. A failure exits 0 with `{}`: it must not stop the agent.
 """
 
 from datetime import datetime, timezone
