@@ -48,6 +48,14 @@ imperative mood and a short subject line. A release note is past tense and user-
 ("Fixed a crash when…", never "We refactored…"). UX microcopy is terse and may drop articles.
 An email leads with the ask. Honor these.
 
+## Work email
+
+- **Lead with the bottom line:** state the ask, decision, or status in the first 1–2 sentences so a busy reader knows what to do in 15 seconds.
+- **Number open questions** so the recipient can reply inline.
+- **Match the language's business tone:** in German, use natural colleague greetings (`Hi zusammen,` / `Hallo <Name>,`, `Viele Grüße`) and avoid stiff anglicized translations; in English, stay plain and direct without corporate filler.
+- **Name link targets:** never write `[here]` or `[link]`; the sentence must read naturally with the target named.
+- **Before sending, cut the opening in half** if doing so keeps the ask intact. Mark unverified details with `[VERIFY]` / `[CHECK: ...]` and missing inputs (date, owner, link) with `[TODO: ...]`.
+
 ## When registers blend
 
 A technical blog post is `technical` plus `casual`. The universal core still holds. Resolve
