@@ -364,7 +364,7 @@ class Install(unittest.TestCase):
         )
         check = self.run_tool("check", "claude")
         self.assertEqual(check.returncode, 1)
-        self.assertIn("remove old hooks", check.stderr)
+        self.assertIn("remove old entries", check.stderr)
         self.assertIn("lint-edit", check.stderr)
         self.assertEqual(len(self.settings()["hooks"]["PreToolUse"]), 2)
         self.install("claude")
@@ -381,11 +381,33 @@ class Install(unittest.TestCase):
         for path in (record, self.home / ".claude/settings.json", hooks):
             text = path.read_text().replace("claude-hook.ts", "old-hook.ts")
             path.write_text(text.replace('"command-guard"', '"old-guard"'))
-        self.assertIn("remove old hooks", self.install())
+        self.assertIn("remove old entries", self.install())
         (guard,) = self.settings()["hooks"]["PreToolUse"]
         self.assertIn("claude-hook.ts", guard["hooks"][0]["command"])
         self.assertEqual(
             set(json.loads(hooks.read_text())), {"command-guard"}
+        )
+
+    def test_merges_permission_rules_and_removes_only_its_own(self):
+        path = self.home / ".gemini/antigravity-cli/settings.json"
+        mine = ["command(mine)", "command(git log)"]
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            json.dumps({"model": "mine", "permissions": {"allow": mine}})
+        )
+        self.install("agy")
+        settings = json.loads(path.read_text())
+        allow = settings["permissions"]["allow"]
+        self.assertEqual(settings["model"], "mine")
+        self.assertEqual(allow[:2], mine)
+        self.assertIn("command(git status)", allow)
+        self.assertEqual(len(allow), len(set(allow)))
+        self.install("agy")
+        self.assertEqual(json.loads(path.read_text()), settings)
+        self.write_overlay(skip=[*SKIP, "agy-permissions"])
+        self.install("agy")
+        self.assertEqual(
+            json.loads(path.read_text())["permissions"], {"allow": mine}
         )
 
     def test_keeps_hooks_that_it_did_not_write(self):

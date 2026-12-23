@@ -38,6 +38,7 @@ You need Git, Python 3, [Bun](https://bun.sh) and Node with npm.
 | Pi extensions | Extension paths in `~/.pi/agent/settings.json` (`extensions`) pointing into `~/.local/lib/agent-config` |
 | Skills | Real copied folders in `~/.claude/skills` for Claude Code, and in `~/.agents/skills` for Pi and Antigravity |
 | Hooks | Entries in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
+| Permissions | `permissions.allow` rules in `~/.gemini/antigravity-cli/settings.json`. Your own rules stay. |
 | Prompts | `~/.claude/CLAUDE.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md` |
 
 The first install replaces legacy links to the listed sources with copies. It leaves unrelated links alone.
@@ -57,7 +58,7 @@ Before its first change to an agent's JSON file, the installer saves a copy with
 `.before-agent-config`.
 
 To uninstall, delete `~/.local/lib/agent-config`, the command shims, copied skills, extension paths,
-hook entries, generated prompts and that record. Remove the runtime overlay only if it is a deployed copy.
+hook entries, the `agy-permissions` rules, generated prompts and that record. Remove the runtime overlay only if it is a deployed copy.
 
 ## What each piece does
 
@@ -70,6 +71,12 @@ such as `git reset --hard`, or `rm -r` or `find -delete` outside build output. C
 
 They catch accidents. They are not a sandbox. In Claude Code the hook covers only the Bash tool, so
 also add `permissions.deny` rules for the Read and Edit tools.
+
+Antigravity's Auto mode reviews commands by itself. Its plan and accept-edits modes, and their subagents,
+ask before each command without an allow rule. The `agy-permissions` entry in [`install.json`](install.json)
+allows commands that read, and common tests and linters. Test and build commands run the project's own code.
+If you skip `agy-guard`, also skip `agy-permissions`. The guard runs first, so its denials and questions apply to allowed commands too.
+Restart open Antigravity sessions after a change.
 
 ### Pi extensions
 

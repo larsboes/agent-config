@@ -462,6 +462,11 @@ def merge(current, add, where):
 def merge_list(current, entries, where):
     changed = False
     for entry in entries:
+        if isinstance(entry, str):  # a permission rule, not a hook
+            if entry not in current:
+                current.append(entry)
+                changed = True
+            continue
         (command,) = commands_in(entry)
         script = script_of(command)
         name = script.removeprefix(shlex.quote(str(DEPLOY_REPO)))
@@ -519,6 +524,8 @@ def remove_piece(data, piece):
 
 def identity(piece):
     """What makes two entries the same hook. The path of bun can differ between them."""
+    if isinstance(piece["entry"], str):
+        return piece["path"], None, piece["entry"]
     (command,) = commands_in(piece["entry"])
     script = (
         script_of(command) if shlex.quote(str(DEPLOY_REPO)) in command else command
@@ -637,8 +644,23 @@ def copy_matches(target, entry):
     return target.is_dir() and tree(target) == entry.get("files")
 
 
-def save_record(agents, overlay):
-    """Record what is in place exactly as the installer writes it, now or in an earlier run."""
+def rules_of_the_owner(agents, overlay):
+    """Wanted permission rules that the owner's file already has and the installer did not add."""
+    recorded = load_record()["hooks"]
+    return [
+        piece
+        for piece in wanted_pieces(
+            h for h in manifest(overlay)["hooks"] if h["agent"] in agents
+        )
+        if isinstance(piece["entry"], str)
+        and piece not in recorded
+        and has_piece(read_object(Path(piece["file"]).expanduser()), piece)
+    ]
+
+
+def save_record(agents, overlay, theirs=()):
+    """Record what is in place exactly as the installer writes it, now or in an earlier run.
+    Leave out `theirs`, so that a later run does not remove them."""
     data, record = manifest(overlay), load_record()
     copies = record["copies"] | {
         str(target): copy_record_entry(source, target, data)
@@ -666,7 +688,7 @@ def save_record(agents, overlay):
                 settings.append(piece)
     hooks = list(record["hooks"])
     for piece in wanted_pieces(h for h in data["hooks"] if h["agent"] in agents):
-        if piece not in hooks:
+        if piece not in hooks and piece not in theirs:
             hooks.append(piece)
     new = {
         "overlay": data.get("overlay", record.get("overlay")),
@@ -858,11 +880,13 @@ def plan(agents, overlay, *, checking=False):
             merged, added, old = merged_file(path, entries, recorded)
             text = []
             if old:
-                scripts = ", ".join(c for p in old for c in commands_in(p["entry"]))
-                text.append(f"remove old hooks from {path}: {scripts}")
+                gone = ", ".join(
+                    c for p in old for c in commands_in(p["entry"]) or [p["entry"]]
+                )
+                text.append(f"remove old entries from {path}: {gone}")
             if added:
                 names = ", ".join(e["name"] for e in entries)
-                text.append(f"add hooks to {path}: {names}")
+                text.append(f"add {names} to {path}")
             return text and ("; ".join(text), lambda: write_settings(path, merged))
 
         attempt(agent, hook_step)
@@ -982,6 +1006,7 @@ def main():
             file=sys.stderr,
         )
         return 1
+    theirs = rules_of_the_owner(agents, overlay)
     for _, text, apply in changes:
         print(f"{'would ' if args.dry_run else ''}{text}")
         if not args.dry_run:
@@ -989,7 +1014,7 @@ def main():
     if not changes:
         print("nothing to do")
     if not args.dry_run:
-        save_record(agents, overlay)
+        save_record(agents, overlay, theirs)
     return 0
 
 

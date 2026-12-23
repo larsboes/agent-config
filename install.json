@@ -66,6 +66,34 @@
       "add": {"command-guard": {
         "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "{bun} {repo}/guard/agy-hook.ts", "timeout": 10}]}]
       }}
+    },
+    {
+      "name": "agy-permissions",
+      "agent": "agy",
+      "file": "~/.gemini/antigravity-cli/settings.json",
+      "add": {"permissions": {
+        "allow": [
+          "command(cat)", "command(ls)", "command(head)", "command(tail)", "command(wc)", "command(du)",
+          "command(df)", "command(file)", "command(stat)", "command(pwd)", "command(echo)", "command(grep)",
+          "command(rg)", "command(cut)", "command(tr)", "command(uniq)", "command(comm)", "command(diff)",
+          "command(difft)", "command(jq)", "command(which)", "command(date)", "command(basename)",
+          "command(dirname)", "command(realpath)", "command(otool)", "command(nm)", "command(mdfind)",
+          "command(ps)", "command(pgrep)", "command(lsof)", "command(tree)", "command(shasum)",
+          "command(sleep)", "command(test)", "command(true)", "command(cd)", "command(shellcheck)",
+          "command(actionlint)", "command(agent-sessions)", "command(sed -n)", "command(shfmt -d)",
+          "command(command -v)", "command(bun test)", "command(bun run test)", "command(bun run typecheck)",
+          "command(bun run lint)", "command(bun run check)", "command(uvx ruff check)",
+          "command(uvx ruff format --diff)", "command(swift build)", "command(swift test)",
+          "command(cargo check)", "command(cargo test)", "command(cargo clippy)", "command(git status)",
+          "command(git log)", "command(git diff)", "command(git show)", "command(git blame)",
+          "command(git rev-parse)", "command(git rev-list)", "command(git ls-files)", "command(git ls-tree)",
+          "command(git cat-file)", "command(git merge-base)", "command(git grep)", "command(git describe)",
+          "command(git shortlog)", "command(git for-each-ref)", "command(git fetch)",
+          "command(git branch --show-current)", "command(git worktree list)", "command(git remote -v)",
+          "command(git stash list)",
+          "command(regex:git -C \\S+ (status|log|diff|show|blame|rev-parse|rev-list|ls-files|ls-tree|cat-file|merge-base|grep|describe|shortlog|for-each-ref|fetch))"
+        ]
+      }}
     }
   ],
   "setup": [
