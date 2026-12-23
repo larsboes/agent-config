@@ -13,6 +13,15 @@ Use a reference only when it addresses the observed problem. These are upstream 
 The examples suggest tests, not timing standards or permission to install code.
 Review execution, network access and licensing before adopting any upstream implementation.
 
+## Galleries
+
+Open one when a web layout needs real examples to compare. Pick two or three examples that solve the same problem, and name the one idea to take from each.
+
+| Need | Gallery | Limit |
+|---|---|---|
+| Site navigation: menu structure, mobile menu, open state | [Navbar Gallery](https://www.navbar.gallery/) files more than 600 navigation bars from live sites by type and style, on desktop and mobile. | Marketing sites dominate a gallery like this. Test the pattern with the site’s own menu items and keyboard focus. |
+| A tool or resource for art direction | [Art Director Toolbox](https://thetoolbox.art/) lists tools and resources for art directors. | It is a directory, not a review. Check the licence of each font, image or mockup before use. |
+
 ## Google Calendar Redesign — Mahsa Nasiri
 - **Source:** [Instagram reel by Mahsa Nasiri](https://www.instagram.com/reel/Dg0fKYGNkko/) (2026-12)
 - **Moves:** Unified year+month chip row · top swipeable "Coming up" cards · short color-coded grid pills · floating `Day|Week|Month` pill beside `+` · side-by-side `Starts → Ends` time tiles · 3 guest toggles folded into 1 summary row · dedicated Meet link card · 2 calm cards for secondary fields.
