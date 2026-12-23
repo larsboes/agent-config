@@ -113,8 +113,9 @@ The cases test judgment manually. The automated checks cover file layout and ref
 | [`human-writing`](skills/human-writing/SKILL.md) | Draft and revise prose for people |
 | [`knowledge-structure`](skills/knowledge-structure/SKILL.md) | Decide where a fact goes, and how to link and cite it |
 | [`ui-ux-design`](skills/ui-ux-design/SKILL.md) | Review one screen or interaction |
+| [`vision`](skills/vision/SKILL.md) | Write the one-page note that decides which changes fit a project |
 | [`watch-video`](skills/watch-video/SKILL.md) | Watch a video link or file, and keep private videos offline |
-| [`wrap-up`](skills/wrap-up/SKILL.md) | Finish a task in a fixed order: check, install, docs, commit, report |
+| [`wrap-up`](skills/wrap-up/SKILL.md) | Finish a task in a fixed order: check, prove, review, install, docs, commit, report |
 
 ### Prompt
 
@@ -174,6 +175,9 @@ This setup depends on these projects, includes parts of them or takes ideas from
 | [Pi](https://github.com/earendil-works/pi) | Dependency | The coding agent that the extensions run in |
 | [pi-web-access](https://github.com/nicobailon/pi-web-access) | Source | Web search and page extraction for Pi, included with local changes |
 | [agent-stuff](https://github.com/mitsuhiko/agent-stuff) | Inspiration | Its review extension gave the idea for `/review` |
+| [vision](https://github.com/kunchenguid/vision) | Adapted from | The `vision` skill follows its method: draft from the history, then test with hard cases |
+| [no-mistakes](https://github.com/kunchenguid/no-mistakes) | Inspiration | Its evidence and separate review gave the idea for two steps in `wrap-up` |
+| [Matt Pocock's skills](https://github.com/mattpocock/skills) | Inspiration | `writing-for-agents` was the checklist for shortening the skills. `diagnosing-bugs` gave `root-cause` its failing command. |
 | [LifeOS](https://github.com/danielmiessler/LifeOS) | Adapted from | The `council` and `first-principles` skills follow its methods |
 | [agent-browser](https://github.com/vercel-labs/agent-browser) | Dependency, source | Browser command line behind the skill of the same name |
 | [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance) | Source | Pinned guides on current HTML, CSS and client JavaScript |
@@ -192,6 +196,22 @@ This setup depends on these projects, includes parts of them or takes ideas from
 | [Pi: The Minimal Agent Within OpenClaw](https://lucumr.pocoo.org/2026/1/31/pi/) | Inspiration | Describes skills that are built by hand and removed when unused |
 | [What I learned building a coding agent](https://mariozechner.at/posts/2025-11-30-pi-coding-agent/) | Inspiration | Argues for command-line tools with a README over always-loaded tools |
 
+## People to learn from
+
+They write about agentic engineering from daily use. Take one idea at a time and test it in your own setup.
+
+| Person | Start with | Worth it for |
+|---|---|---|
+| [Kun Chen](https://www.youtube.com/@kunchenguid) | [Your agents need your vision](https://www.youtube.com/watch?v=X3bhjQbxnMg), [Agentic engineering workflow](https://www.youtube.com/watch?v=iQyg-KypKAA) | Direction, proof and review when many agents work at once |
+| [IndyDevDan](https://www.youtube.com/@indydevdan) | [claude-code-hooks-mastery](https://github.com/disler/claude-code-hooks-mastery) | Hooks, Pi extensions and small demo repositories |
+| [Armin Ronacher](https://lucumr.pocoo.org/) | [Pi: The minimal agent within OpenClaw](https://lucumr.pocoo.org/2026/1/31/pi/) | Skills that you build yourself and throw away |
+| [Mario Zechner](https://mariozechner.at/) | [What I learned building a coding agent](https://mariozechner.at/posts/2025-11-30-pi-coding-agent/) | A small harness, and command-line tools over MCP |
+| [Matt Pocock](https://github.com/mattpocock/skills) | [writing-for-agents](https://github.com/mattpocock/skills/blob/main/skills/productivity/writing-for-agents/SKILL.md) | Short, precise instructions for agents |
+| [Daniel Miessler](https://danielmiessler.com/) | [LifeOS](https://github.com/danielmiessler/LifeOS) | A personal agent system |
+| [Jesse Vincent](https://blog.fsck.com/) | [So which model should I use for what?](https://blog.fsck.com/2026/12/09/model-capabilities/) | [Superpowers](https://github.com/obra/superpowers), and choosing models across labs |
+| [Geoffrey Huntley](https://ghuntley.com/) | [Automatically verifying software via loops of agony](https://ghuntley.com/agony/) | Property-based tests that check an agent's work |
+| [Simon Willison](https://simonwillison.net/) | [shot-scraper video](https://simonwillison.net/2026/Dec/13/shot-scraper-video/) | Careful notes on new tools and models |
+
 ## Licences
 
 Own work is under the [MIT licence](LICENSE). These parts have other authors:
@@ -201,6 +221,7 @@ Own work is under the [MIT licence](LICENSE). These parts have other authors:
 | `pi/pi-web-access` | [nicobailon/pi-web-access](https://github.com/nicobailon/pi-web-access), with [local changes](pi/pi-web-access/UPSTREAM.md) | [MIT](pi/pi-web-access/LICENSE) |
 | `pi/review.ts` | Idea and API use follow `extensions/review.ts` in [mitsuhiko/agent-stuff](https://github.com/mitsuhiko/agent-stuff) | Apache-2.0 |
 | `skills/council`, `skills/first-principles`, the method of `council/` | Adapted from [LifeOS](https://github.com/danielmiessler/LifeOS) by Daniel Miessler | [MIT](skills/council/LICENSE-LifeOS) |
+| `skills/vision` | Adapted from [kunchenguid/vision](https://github.com/kunchenguid/vision) by Kun Chen | [MIT](skills/vision/LICENSE) |
 | `skills/controlled-english` | [danyuchn/asd-ste100-skill](https://github.com/danyuchn/asd-ste100-skill), [modified](skills/controlled-english/SOURCE.md) | [MIT](skills/controlled-english/LICENSE) |
 | `skills/human-writing` | [stephenoffer/human-voice](https://github.com/stephenoffer/human-voice) and [JCarterJohnson/vibecoded-design-tells](https://github.com/JCarterJohnson/vibecoded-design-tells), [modified](skills/human-writing/SOURCE.md) | MIT: [human-voice](skills/human-writing/LICENSE-human-voice), [vibecoded-design-tells](skills/human-writing/LICENSE-vibecoded-design-tells) |
 | `skills/agent-browser` | [vercel-labs/agent-browser](https://github.com/vercel-labs/agent-browser), [modified](skills/agent-browser/SOURCE.md) | [Apache-2.0](skills/agent-browser/LICENSE) |

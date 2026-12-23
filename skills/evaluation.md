@@ -18,6 +18,7 @@ Ask it to name the route without acting. Record wrong choices, including unneces
 6. Ask the council to weigh two viable support policies after we verify both layouts.
 7. I want one independent counterexample to the claim that a clean check proves portability.
 8. Hand this review to another Pi in a pane I can steer.
+9. Agents keep asking me whether the installer should support Linux. Settle what this project is for.
 
 | Case | Expected route | What distinguishes it |
 |---|---|---|
@@ -29,6 +30,7 @@ Ask it to name the route without acting. Record wrong choices, including unneces
 | 6 | [council](council/SKILL.md) | An explicit request for several independent opinions about a decision. |
 | 7 | [Single challenge](red-team/challenge.md) | One requested challenger, one claim, named evidence. The parent verifies the result. |
 | 8 | [pi-handoff](pi-handoff/SKILL.md) | The user needs a visible worker, not a headless challenge. |
+| 9 | [vision](vision/SKILL.md) | A lasting rule for many choices, not one decision or a constraint check. |
 
 ## Writing
 
