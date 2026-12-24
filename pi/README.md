@@ -12,6 +12,7 @@ copies, not the checkout. Do not also put them in `~/.pi/agent/extensions/`.
 | `subagent.ts` | Runs [read-only reviewers](#read-only-reviewers) under the parent provider. `/agents` lists them. |
 | `chatgpt-usage.ts` | Shows the signed-in ChatGPT account and its usage limits while an OpenAI model is active. `/usage` refreshes. `/usage reset` uses one limit reset after a confirmation and cannot be undone. |
 | `review.ts` | `/review [uncommitted \| branch <base> \| commit <sha>] [-- focus]` reviews a change in a fresh branch of the session. `/end-review` returns with the findings. |
+| `goal.ts` | `/goal <condition>` keeps Pi working until a [separate check](#goals) finds the condition met. `/goal` shows the state and `/goal clear` ends it. |
 | `lint-edit.ts` | Lints a file after Pi edits it and adds the findings to the tool result |
 | `rex-status.ts` | Reports Pi's state to the [Rex](https://www.superlogical.com/rex) terminal, prompt and answer previews included, and records the session for a resume action. Does nothing outside Rex. |
 | [`pi-questions`](pi-questions/README.md) | The `ask`, `quiz` and `narrow` tools |
@@ -26,6 +27,30 @@ Two extensions load only on request:
 `chatgpt-usage.ts` calls undocumented ChatGPT endpoints with Pi's `OpenAI Codex (legacy)` login.
 Sign in to that provider and to `openai` with the same account. Otherwise the footer shows
 "account mismatch".
+
+## Goals
+
+`/goal <condition>` starts a run and checks the conversation each time Pi is about to stop. It follows
+[Claude Code's `/goal`](https://code.claude.com/docs/en/goal). A good condition names an end state and
+the command that proves it, for example:
+
+> /goal `./verify` exits 0 and no test file changed, or stop after 10 checks
+
+The check is one extra call to the model that wrote the last reply, at low reasoning. It cannot run
+commands and sees only the conversation, with long tool results shortened.
+
+| The check finds | Then |
+|---|---|
+| Met, impossible, or the condition's own limit reached | The goal ends |
+| Not met | Pi continues with the reason |
+| Only you can unblock the next step | The goal pauses |
+
+The goal also pauses after Escape, a failed request, a failed check, `MAX_IDLE_CHECKS` checks in a row
+without a tool call, or `MAX_CHECKS` checks since your last message ([`goal.ts`](goal.ts)). Your next
+message continues a paused goal. A resumed session restores its goal as paused.
+
+A goal does not skip the command guard or any other question. With `pi -p "/goal ..."` the result of the
+goal goes to stderr, and a paused goal still exits 0.
 
 ## Read-only reviewers
 
