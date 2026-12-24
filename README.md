@@ -163,7 +163,7 @@ After a change to the overlay, run `./install` again.
 
 `./verify` runs every test and check in this repository, one after the other. `./verify --list` shows
 the parts, and `./verify lint bun` runs two of them. The tests use
-temporary folders. You need `uv`, `shellcheck` and the development dependencies below.
+temporary folders. You need `uv`, `shellcheck`, `typos` and the development dependencies below.
 The handoff test uses the installed Pi by default. Without it, run `PI_INSTALL="$PWD/pi" ./verify`
 after installing the dependencies. [CI](.github/workflows/verify.yml) runs that check on macOS for pull requests and pushes to `main`.
 
