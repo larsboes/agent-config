@@ -152,7 +152,7 @@ Every file is optional:
 | `prompt/project.md`, `prompt/profile.md`, `prompt/preferences.md` | Added to every agent's prompt |
 | `prompt/core.md`, `prompt/<agent>.part.md` | Replaces the shared file of the same name |
 | `install.json` | Adds `commands`, `extensions` and `skills`, with paths relative to the overlay. `skip` names entries to leave out: a file or folder name, a hook name, or `claude-prompt`, `pi-prompt`, `agy-prompt`. |
-| `guard.json` | `vault` names a folder of private notes. `protected` lists paths inside it that no agent may touch. Inside the vault, recursive deletion is blocked. If the file is invalid, the guards block every call that they check. |
+| `guard.json` | `vault` names a folder of private notes. `protected` lists paths inside it that no agent may touch. `addresses` lists web addresses that no agent may open with a shell command. It stops a careless read, not a program that builds the address itself. Inside the vault, recursive deletion is blocked. If the file is invalid, the guards block every call that they check. |
 | `folder-gate.json`, `folder-models.json` | [Pi folder rules](pi/README.md) |
 | `watch-video.json` | Names another downloader for a host. `watch-video --help` shows the format. |
 | `night-queue/allowlists/<repo>.txt`, `night-queue/config.json` | The commands that the night queue may run, and its schedule |
