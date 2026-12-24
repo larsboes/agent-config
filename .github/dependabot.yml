@@ -1,0 +1,32 @@
+version: 2
+updates:
+  # pi/pi-web-access is a vendored copy. Its version updates come from pi/update-web-access.
+  - package-ecosystem: bun
+    directories:
+      - /pi
+      - /pi/pi-questions
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      bun:
+        patterns: ["*"]
+    ignore:
+      # A major version needs a person to read its changes.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: uv
+    directories:
+      - /contain
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      uv:
+        patterns: ["*"]
+    ignore:
+      # A major version needs a person to read its changes.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
