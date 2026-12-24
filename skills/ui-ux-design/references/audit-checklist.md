@@ -22,4 +22,19 @@ Use platform accessibility tools for native controls. Do not claim conformance f
   Check 3:1 for required control boundaries and meaningful graphics. Pair colour with another cue.
 - Check reduced motion. Verify that progress and state changes remain clear without animation.
 
+## A new public page
+
+Use this only for a new page whose brief leaves the look open. An existing design or a stated direction wins.
+These looks are defaults of generated design, not choices. Keep one only for a reason that comes from the subject:
+
+- A cream background with a high-contrast serif and a terracotta accent.
+- A near-black page with one acid-green or orange-red accent.
+- A newspaper layout with hairlines, square corners and dense columns.
+- Content cut into identical rounded cards with the same soft shadow and gradient washes.
+- A small all-capitals label above every heading, dots between facts, monospace for small data, an arrow after every link.
+
+Check: would the same plan fit another client in another trade? If yes, change what the subject should decide.
+The list is shortened from Anthropic's [frontend-design](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/frontend-design)
+(Apache-2.0), read on 2026-12-24. It ages, so compare it with the source once a year.
+
 For an Obsidian view, also run the [native fallback checks](obsidian.md#when-a-css-snippet-is-justified).
