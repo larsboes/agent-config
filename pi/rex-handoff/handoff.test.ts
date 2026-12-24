@@ -13,8 +13,9 @@ import { exchange, resolveTarget, UUID } from "./wire.ts";
 // Exercise the entry point with the host-supplied TypeBox, without starting Pi or reading agent config.
 // PI_INSTALL overrides the active managed release named in install/current-version.
 const piInstallRoot = join(homedir(), ".pi/agent/install");
-const piRelease = join(piInstallRoot, "releases", readFileSync(join(piInstallRoot, "current-version"), "utf8").trim());
-const requirePi = createRequire(join(process.env.PI_INSTALL ?? piRelease,
+const piRelease = process.env.PI_INSTALL ??
+  join(piInstallRoot, "releases", readFileSync(join(piInstallRoot, "current-version"), "utf8").trim());
+const requirePi = createRequire(join(piRelease,
   "node_modules/@earendil-works/pi-coding-agent/package.json"));
 const jiti = requirePi("jiti").createJiti(import.meta.url, {
   alias: { typebox: requirePi.resolve("typebox") }, fsCache: false,
