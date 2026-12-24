@@ -94,6 +94,19 @@ The agent starts cold. Most failed review rounds came from the prompt, not from 
 - **Concurrency**: if another handoff runs on the same machine, tell any measuring task to run
   before/after pairs back to back, twice. Avoid two measuring handoffs at once.
 
+### Check a plan before the build
+
+Do this before a large or hard-to-reverse build. A diff review comes too late for a wrong plan.
+Run `handoff review` with a prompt that names only the plan's file. Do not add background. Ask for four things:
+
+1. What does the plan propose, in the reviewer's own words?
+2. How does the system work now, according to the plan?
+3. What is the first action, and in which file?
+4. Which decisions would the reviewer have to guess?
+
+Compare the answers with your intent. A wrong paraphrase is a defect in the plan. Correct the plan, not the reviewer.
+The method comes from [elephant-goldfish](https://github.com/google/elephant-goldfish-model).
+
 ## 2. Start and wait
 
 For structured control, see `~/.local/lib/agent-config/repo/pi/rex-handoff/README.md`.

@@ -11,7 +11,7 @@ This skill adapts Google's Apache-2.0 skill for offline use. Read guides from di
 [Installation and source](SOURCE.md) lists the changes and update procedure.
 
 The guides are in `guides/<category>/<id>.md` next to this file. If the folder is missing, run `install.sh` next to
-this file. Below, `$G` stands for the absolute path of the `guides` folder. Resolve links first: the skill folder is a link.
+this file. Below, `$G` stands for the absolute path of the `guides` folder.
 
 ## Step 1. Find guides
 

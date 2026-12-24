@@ -183,6 +183,8 @@ This setup depends on these projects, includes parts of them or takes ideas from
 | [Pi](https://github.com/earendil-works/pi) | Dependency | The coding agent that the extensions run in |
 | [pi-web-access](https://github.com/nicobailon/pi-web-access) | Source | Web search and page extraction for Pi, included with local changes |
 | [agent-stuff](https://github.com/mitsuhiko/agent-stuff) | Inspiration | Its review extension gave the idea for `/review` |
+| [elephant-goldfish-model](https://github.com/google/elephant-goldfish-model) | Inspiration | Its cold reader gave the idea for checking a plan in `pi-handoff` |
+| [frontend-design](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/frontend-design) | Source | List of generic looks in `ui-ux-design`, shortened |
 | [vision](https://github.com/kunchenguid/vision) | Adapted from | The `vision` skill follows its method: draft from the history, then test with hard cases |
 | [no-mistakes](https://github.com/kunchenguid/no-mistakes) | Inspiration | Its evidence and separate review gave the idea for two steps in `wrap-up` |
 | [Matt Pocock's skills](https://github.com/mattpocock/skills) | Inspiration | `writing-for-agents` was the checklist for shortening the skills. `diagnosing-bugs` gave `root-cause` its failing command. |
@@ -203,6 +205,8 @@ This setup depends on these projects, includes parts of them or takes ideas from
 | [typos](https://github.com/crate-ci/typos) | Optional dependency | Spell checker that `lint-edit` runs |
 | [Pi: The Minimal Agent Within OpenClaw](https://lucumr.pocoo.org/2026/1/31/pi/) | Inspiration | Describes skills that are built by hand and removed when unused |
 | [What I learned building a coding agent](https://mariozechner.at/posts/2025-11-30-pi-coding-agent/) | Inspiration | Argues for command-line tools with a README over always-loaded tools |
+
+[Official agent skills](docs/research/official-agent-skills.md) reviews what Google, Anthropic and Cloudflare publish, and why most of it is not used here.
 
 ## People to learn from
 
@@ -232,5 +236,6 @@ Own work is under the [MIT licence](LICENSE). These parts have other authors:
 | `skills/vision` | Adapted from [kunchenguid/vision](https://github.com/kunchenguid/vision) by Kun Chen | [MIT](skills/vision/LICENSE) |
 | `skills/controlled-english` | [danyuchn/asd-ste100-skill](https://github.com/danyuchn/asd-ste100-skill), [modified](skills/controlled-english/SOURCE.md) | [MIT](skills/controlled-english/LICENSE) |
 | `skills/human-writing` | [stephenoffer/human-voice](https://github.com/stephenoffer/human-voice) and [JCarterJohnson/vibecoded-design-tells](https://github.com/JCarterJohnson/vibecoded-design-tells), [modified](skills/human-writing/SOURCE.md) | MIT: [human-voice](skills/human-writing/LICENSE-human-voice), [vibecoded-design-tells](skills/human-writing/LICENSE-vibecoded-design-tells) |
+| The list of generic looks in `skills/ui-ux-design` | [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/frontend-design), shortened and reworded | [Apache-2.0](skills/agent-browser/LICENSE) |
 | `skills/agent-browser` | [vercel-labs/agent-browser](https://github.com/vercel-labs/agent-browser), [modified](skills/agent-browser/SOURCE.md) | [Apache-2.0](skills/agent-browser/LICENSE) |
 | `skills/modern-web-guidance` | [GoogleChrome/modern-web-guidance](https://github.com/GoogleChrome/modern-web-guidance), [modified](skills/modern-web-guidance/SOURCE.md) | [Apache-2.0](skills/modern-web-guidance/LICENSE) |
