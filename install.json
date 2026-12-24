@@ -15,6 +15,7 @@
     "pi/subagent.ts",
     "pi/chatgpt-usage.ts",
     "pi/review.ts",
+    "pi/goal.ts",
     "pi/lint-edit.ts",
     "pi/pi-questions",
     "pi/pi-web-access"
