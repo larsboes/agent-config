@@ -35,7 +35,7 @@ jobs:
       - name: Install test dependencies
         run: |
           command -v shellcheck || brew install shellcheck
-          command -v typos || brew install typos
+          command -v typos || brew install typos-cli
           bun install --cwd pi --frozen-lockfile
           bun install --cwd pi/pi-questions --frozen-lockfile
           npm ci --prefix pi/pi-web-access --ignore-scripts --no-audit --no-fund
