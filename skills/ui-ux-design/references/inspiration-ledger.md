@@ -21,6 +21,7 @@ Open one when a web layout needs real examples to compare. Pick two or three exa
 |---|---|---|
 | Site navigation: menu structure, mobile menu, open state | [Navbar Gallery](https://www.navbar.gallery/) files more than 600 navigation bars from live sites by type and style, on desktop and mobile. | Marketing sites dominate a gallery like this. Test the pattern with the site’s own menu items and keyboard focus. |
 | A tool or resource for art direction | [Art Director Toolbox](https://thetoolbox.art/) lists tools and resources for art directors. | It is a directory, not a review. Check the licence of each font, image or mockup before use. |
+| Structured study of interface craft, AI UI workflows and design engineering details | [Interface Craft](https://interfacecraft.dev/) (Josh Puckett), [aiforui.dev](https://aiforui.dev/) (Emil Kowalski), [interfaces.dev](https://interfaces.dev/) (Jakub Krehel) | External learning references, not dependencies. Extract one testable interaction rule per problem. |
 
 ## Google Calendar Redesign — Mahsa Nasiri
 - **Source:** [Instagram reel by Mahsa Nasiri](https://www.instagram.com/reel/Dg0fKYGNkko/) (2026-12)
