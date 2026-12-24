@@ -163,8 +163,9 @@ After a change to the overlay, run `./install` again.
 
 `./verify` runs every test and check in this repository, one after the other. `./verify --list` shows
 the parts, and `./verify lint bun` runs two of them. The tests use
-temporary folders. It needs `uv`, `shellcheck`, a local Pi installation and the development
-dependencies:
+temporary folders. You need `uv`, `shellcheck` and the development dependencies below.
+The handoff test uses the installed Pi by default. Without it, run `PI_INSTALL="$PWD/pi" ./verify`
+after installing the dependencies. [CI](.github/workflows/verify.yml) runs that check on macOS for pull requests and pushes to `main`.
 
 ```sh
 bun install --cwd pi --frozen-lockfile
