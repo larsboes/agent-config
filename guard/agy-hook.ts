@@ -37,7 +37,7 @@ export function decide(event: { toolCall?: { name?: string; args?: unknown }; cw
   for (const command of strings(args, COMMAND_KEY)) {
     const denial = vaultDenial(command, cwd);
     if (denial) return deny(denial);
-    const check = isSecretReadCommand(command);
+    const check = isSecretReadCommand(command, cwd);
     if (check.blocked) return deny(`command-guard: ${check.reason}`);
   }
   const hit = strings(args, PATH_KEY).find((s) => gatedPath(s, cwd) || isSecretToolPath(s, cwd));

@@ -207,7 +207,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
       if (typeof command !== "string") return { block: true, reason: "Missing shell command." };
       const denial = vaultDenial(command, ctx.cwd);
       if (denial) return { block: true, reason: denial };
-      const check = isSecretReadCommand(command);
+      const check = isSecretReadCommand(command, ctx.cwd);
       if (check.blocked) {
         ctx.ui?.notify?.(
           `[command-guard] blocked ${event.toolName} command that would read secrets`,
