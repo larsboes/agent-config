@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { isSecretReadCommand, isSecretToolPath } from "./secret-rules.ts";
 
 test("blocks shell reads of secret files, including unknown readers", () => {
@@ -186,6 +189,52 @@ test("tells the end of a sentence from a file name", () => {
   for (const command of [
     "base64 credentials.json", "base64 token.*", "base64 secret.yaml", "base64 credentials.$EXT", "base64 token.{json,yaml}",
   ]) expect(blocked(command), command).toBe(true);
+});
+
+test("tells a property in program code from a key file", () => {
+  const folder = mkdtempSync(join(tmpdir(), "guard-"));
+  const inFolder = (command: string) => isSecretReadCommand(command, folder).blocked;
+  const python = (code: string) => `python3 - <<'EOF'\n${code}\nEOF`;
+  try {
+    for (const command of [
+      python("for row in rows: print(row.key, row.value)"),
+      python("rows.sort(by: { $0.key < $1.key })"),
+      python("if (event?.key) use(tool.info.shortcut?.key)"),
+      `node -e 'rows.map(r => r.key)'`,
+      `rg -n "if (event.key ===" src`,
+      `cat > a.ts <<'EOF'\nlet k = entry.key;\nEOF\nbun test`,
+    ]) {
+      expect(inFolder(command), command).toBe(false);
+      expect(blocked(command), command).toBe(true); // The folder is not known.
+    }
+    writeFileSync(join(folder, "row.key"), "");
+    for (const command of [
+      python("for row in rows: print(row.key, row.value)"), // This file exists.
+      python("print(open('server.key').read())"),
+      python("print(open('certs/server.key').read())"),
+      python("print(open(folder + '/server.key').read())"),
+      python("print(open(f'{folder}server.key').read())"),
+      python("import os; os.chdir('/etc'); use(server.key)"),
+      python("use(token.key)"),
+      python("use(entry.key); open('.env')"),
+      "base64 server.key",
+      "base64 *.key",
+      "base64 $DIR/server.key",
+      'base64 "${DIR}server.key"',
+      "find . -name server.key -exec base64 {} +",
+      "git show HEAD:server.key",
+      "cd certs && base64 server.key",
+      "cd certs && python3 -c 'use(server.key)'",
+      "git -C certs grep 'use(server.key)'",
+      "ssh host 'base64 server.key | head'",
+      "sh -c 'base64 server.key | head'",
+      "echo 'base64 server.key | head' | sh",
+      "bash <<'EOF'\nbase64 server.key | head\nEOF",
+      "python3 - <<EOF\nuse(server.key)\nEOF",
+    ]) expect(inFolder(command), command).toBe(true);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 });
 
 test("blocks file tools on secret paths and patterns", () => {

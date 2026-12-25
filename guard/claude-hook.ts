@@ -20,7 +20,7 @@ export function decide(event: { cwd?: string; tool_name?: string; tool_input?: {
   if (typeof command !== "string") return deny("command-guard: the Bash command is missing.");
   const denial = vaultDenial(command, event.cwd ?? process.cwd());
   if (denial) return deny(denial);
-  const check = isSecretReadCommand(command);
+  const check = isSecretReadCommand(command, event.cwd ?? process.cwd());
   if (check.blocked) return deny(`command-guard: ${check.reason}`);
   const risk = destructiveReason(command);
   return risk ? decision("ask", `damage-control: ${risk}.`) : {};

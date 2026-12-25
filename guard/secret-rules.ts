@@ -287,6 +287,41 @@ function withoutSetters(probe: string): string {
     !(c.words[0] === "export" && c.words.some((w) => used.has(w.split("=")[0])))));
 }
 
+/**
+ * A property in program code, such as `row.key`, `item.info?.key` or `$0.key`. A name next to a quote,
+ * a slash, a wildcard or a shell variable can be a file.
+ */
+const KEY_PROPERTY =
+  /(?<![\w./~*?$}\\'"@%:-])(?:\$\d+|[A-Za-z_]\w*)(?:[?!]?\.[A-Za-z_]\w*)*[?!]?\.key(?![\w./*?\\'"-])/g;
+
+/** The command can open a file that is not below the current folder. */
+const CHANGES_FOLDER = /\b(?:cd|chdir|pushd|popd)\b|(?:^|\s)(?:-C|--directory|--cwd)\b/;
+
+/** Commands that can run the text of an argument or a heredoc as shell commands, here or on another host. */
+const RUNS_TEXT = /^(?:sh|bash|zsh|dash|ksh|ssh|eval|source|\.|xargs|parallel|rex|docker|kubectl)$/;
+
+/**
+ * `text` without the key properties in its quoted arguments and quoted heredocs, where a program such as
+ * `python3 - <<'EOF'` has its code. A bare word of the shell stays, because it can be a file for any
+ * command: `find . -name server.key`. A property stays too when a file in `cwd` has its name.
+ */
+function withoutKeyProperties(text: string, cwd: string): string {
+  if (!text.includes(".key") || CHANGES_FOLDER.test(text)) return text;
+  const { commands, complete } = parse(text);
+  if (!complete || shellCommands(text).some((c) => RUNS_TEXT.test(basename(c.words[0] ?? "")))) return text;
+  const code = commands.flatMap(({ spans, heredocs }) => [
+    ...heredocs.filter((h) => h.quoted),
+    ...spans.filter(({ start, end }) => /^(?:'[^']*'|"[^"]*")$/.test(text.slice(start, end))),
+  ]);
+  return text.replace(KEY_PROPERTY, (name, at: number) => {
+    const inCode = code.some(({ start, end }) => start <= at && at + name.length <= end);
+    // `token.key` is also the name of a secret file for another reason.
+    const otherSecret = isSecretPath(`${name.slice(0, -".key".length)}.x`);
+    const file = existsSync(resolve(cwd, name.replace(/[?!]/g, "")));
+    return inCode && !otherSecret && !file ? " ".repeat(name.length) : name;
+  });
+}
+
 /** A variable name whose last part names a secret. `MAX_TOKENS`, `SECRET_NAME` and a test
  * script's `PASS` hold no secret. */
 const SECRET_NAME =
@@ -303,7 +338,8 @@ function printsSecret(probe: string): string | undefined {
   }
 }
 
-export function isSecretReadCommand(command: string): { blocked: boolean; reason?: string } {
+/** Whether a command would read a secret. Without `cwd`, each name that ends in `.key` counts as a file. */
+export function isSecretReadCommand(command: string, cwd?: string): { blocked: boolean; reason?: string } {
   // The command as it should be judged: namespaces that merely contain "env" are
   // blanked out first, so `rg process.env` is not a read of `.env`.
   let probe = command.replace(REMOTE_REX_MESSAGE, "rex send REMOTE_MESSAGE").replace(ENV_NAMESPACE, "ENV_NAMESPACE");
@@ -312,6 +348,7 @@ export function isSecretReadCommand(command: string): { blocked: boolean; reason
   const printed = printsSecret(probe);
   if (printed) return { blocked: true, reason: printed };
   probe = withoutSetters(withoutJqFilters(withoutStoredText(probe)));
+  if (cwd !== undefined) probe = withoutKeyProperties(probe, cwd);
 
   // Check against known secret-leaking patterns
   for (const pattern of SECRET_BASH_PATTERNS) {
