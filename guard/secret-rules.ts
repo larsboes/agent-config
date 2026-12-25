@@ -6,6 +6,7 @@
  */
 
 import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import { parse, shellCommands, type ShellCommand, type Span } from "./shell.ts";
 
@@ -294,8 +295,29 @@ function withoutSetters(probe: string): string {
 const KEY_PROPERTY =
   /(?<![\w./~*?$}\\'"@%:-])(?:\$\d+|[A-Za-z_]\w*)(?:[?!]?\.[A-Za-z_]\w*)*[?!]?\.key(?![\w./*?\\'"-])/g;
 
-/** The command can open a file that is not below the current folder. */
+/** The command can open a file in a folder that `visitedFolders` does not know. */
 const CHANGES_FOLDER = /\b(?:cd|chdir|pushd|popd)\b|(?:^|\s)(?:-C|--directory|--cwd)\b/;
+
+/** A folder that the shell uses as it is written: no variable, substitution, wildcard or escape. */
+const PLAIN_FOLDER = /^(?:(?:~\/)?[\w./+@%,:=-]+|~|'[^']*'|"[^"$`\\]*")$/;
+
+/**
+ * `cwd` and each folder that a plain `cd` can lead to, or undefined when another part of the command can
+ * change the folder. A relative `cd` counts from every folder before it, because an earlier one can fail
+ * or be in a subshell.
+ */
+function visitedFolders(text: string, commands: ShellCommand[], cwd: string): string[] | undefined {
+  const plain = commands.filter(({ words, spans, substitutes, nested }) =>
+    !nested && !substitutes && words[0] === "cd" && words.length === 2 && !words[1].startsWith("-") &&
+    PLAIN_FOLDER.test(text.slice(spans[1].start, spans[1].end)));
+  if (CHANGES_FOLDER.test(without(text, plain))) return;
+  const folders = [cwd];
+  for (const { words, spans } of plain) {
+    const target = text[spans[1].start] === "~" ? words[1].replace("~", homedir()) : words[1];
+    folders.push(...folders.map((folder) => resolve(folder, target)));
+  }
+  return [...new Set(folders)];
+}
 
 /** Commands that can run the text of an argument or a heredoc as shell commands, here or on another host. */
 const RUNS_TEXT = /^(?:sh|bash|zsh|dash|ksh|ssh|eval|source|\.|xargs|parallel|rex|docker|kubectl)$/;
@@ -303,12 +325,14 @@ const RUNS_TEXT = /^(?:sh|bash|zsh|dash|ksh|ssh|eval|source|\.|xargs|parallel|re
 /**
  * `text` without the key properties in its quoted arguments and quoted heredocs, where a program such as
  * `python3 - <<'EOF'` has its code. A bare word of the shell stays, because it can be a file for any
- * command: `find . -name server.key`. A property stays too when a file in `cwd` has its name.
+ * command: `find . -name server.key`. A property stays too when a file in one of the folders has its name.
  */
 function withoutKeyProperties(text: string, cwd: string): string {
-  if (!text.includes(".key") || CHANGES_FOLDER.test(text)) return text;
+  if (!text.includes(".key")) return text;
   const { commands, complete } = parse(text);
   if (!complete || shellCommands(text).some((c) => RUNS_TEXT.test(basename(c.words[0] ?? "")))) return text;
+  const folders = visitedFolders(text, commands, cwd);
+  if (!folders) return text;
   const code = commands.flatMap(({ spans, heredocs }) => [
     ...heredocs.filter((h) => h.quoted),
     ...spans.filter(({ start, end }) => /^(?:'[^']*'|"[^"]*")$/.test(text.slice(start, end))),
@@ -317,7 +341,7 @@ function withoutKeyProperties(text: string, cwd: string): string {
     const inCode = code.some(({ start, end }) => start <= at && at + name.length <= end);
     // `token.key` is also the name of a secret file for another reason.
     const otherSecret = isSecretPath(`${name.slice(0, -".key".length)}.x`);
-    const file = existsSync(resolve(cwd, name.replace(/[?!]/g, "")));
+    const file = folders.some((folder) => existsSync(resolve(folder, name.replace(/[?!]/g, ""))));
     return inCode && !otherSecret && !file ? " ".repeat(name.length) : name;
   });
 }
