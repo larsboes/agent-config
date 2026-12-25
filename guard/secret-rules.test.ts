@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isSecretReadCommand, isSecretToolPath } from "./secret-rules.ts";
@@ -203,12 +203,32 @@ test("tells a property in program code from a key file", () => {
       `node -e 'rows.map(r => r.key)'`,
       `rg -n "if (event.key ===" src`,
       `cat > a.ts <<'EOF'\nlet k = entry.key;\nEOF\nbun test`,
+      `cd src && ${python("use(entry.key)")}`,
+      `cd ${folder}/src; cd "../other one" && node -e 'rows.map(r => r.key)'`,
+      `cd ~/src\n${python("use(entry.key)")}`,
     ]) {
       expect(inFolder(command), command).toBe(false);
       expect(blocked(command), command).toBe(true); // The folder is not known.
     }
     writeFileSync(join(folder, "row.key"), "");
+    mkdirSync(join(folder, "certs/deep"), { recursive: true });
+    writeFileSync(join(folder, "certs/server.key"), "");
+    writeFileSync(join(folder, "certs/deep/leaf.key"), "");
     for (const command of [
+      // The file exists in a folder that the command can reach.
+      `cd certs && ${python("use(server.key)")}`,
+      `cd certs && ${python("use(row.key)")}`, // The first folder counts too: `cd` can fail.
+      `cd certs && cd deep && ${python("use(leaf.key)")}`,
+      `(cd certs/deep); cd certs; ${python("use(leaf.key)")}`,
+      // It is not clear which folder this is.
+      `cd "$DIR" && ${python("use(entry.key)")}`,
+      `cd $(pwd) && ${python("use(entry.key)")}`,
+      `cd cert* && ${python("use(entry.key)")}`,
+      `cd - && ${python("use(entry.key)")}`,
+      `cd && ${python("use(entry.key)")}`,
+      `cd src && pushd x && ${python("use(entry.key)")}`,
+      `cd src && ${python("os.chdir(x); use(entry.key)")}`,
+      `cd src && make -C x && ${python("use(entry.key)")}`,
       python("for row in rows: print(row.key, row.value)"), // This file exists.
       python("print(open('server.key').read())"),
       python("print(open('certs/server.key').read())"),
