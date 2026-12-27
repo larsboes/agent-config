@@ -1,0 +1,45 @@
+# Sample for ~/.codex/config.toml. Codex writes trusted folders and choices into its own copy, so ./install does not manage it.
+# Keys: https://developers.openai.com/codex/config-reference
+model = "gpt-6.3-astra"
+model_reasoning_effort = "high"
+
+# Work inside the project without questions. A request to leave the sandbox goes to the automatic reviewer.
+approval_policy = "on-request"
+approvals_reviewer = "auto_review"
+default_permissions = "project"
+
+# The sign-in stays in the macOS keychain, not in a file.
+cli_auth_credentials_store = "keyring"
+# Homebrew updates Codex.
+check_for_update_on_startup = false
+# The user prompt and a long project AGENTS.md together exceed the default of 32 KiB, and Codex drops the rest.
+project_doc_max_bytes = 131072
+
+[analytics]
+enabled = false
+
+# Commands do not get variables with KEY, SECRET or TOKEN in their name.
+[shell_environment_policy]
+ignore_default_excludes = false
+
+# Writes only in the project and in temporary folders. No network without approval.
+# .git stays read-only, so a commit needs approval. Do not add sandbox_mode: Codex then ignores this profile.
+[permissions.project]
+extends = ":workspace"
+
+[permissions.project.filesystem]
+"~/.ssh" = "deny"
+"~/.gnupg" = "deny"
+"~/.aws" = "deny"
+"~/.kube" = "deny"
+"~/.netrc" = "deny"
+"~/.git-credentials" = "deny"
+"~/.config/git/credentials" = "deny"
+"~/.secrets" = "deny"
+"~/.codex/auth.json" = "deny"
+
+[permissions.project.filesystem.":workspace_roots"]
+"**/.env" = "deny"
+"**/.env.*" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"

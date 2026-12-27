@@ -10,8 +10,8 @@ may only have been read), and uncommitted files no session touched (a person or 
 With PATH, only the repository that contains PATH is shown.
 
 Sources: Pi logs in ~/.pi/agent/sessions, Claude Code logs in ~/.claude/projects (edit,
-write and shell tool calls), running `pi`, `claude` and `agy` processes, and `git status`.
-Antigravity has no log here, so it shows only as a live process.
+write and shell tool calls), running `pi`, `claude`, `agy` and `codex` processes, and `git status`.
+Antigravity and Codex logs are not read, so both show only as a live process.
 """
 
 import argparse
@@ -25,7 +25,7 @@ import sys
 
 HOME = Path.home()
 LOGS = {"pi": HOME / ".pi/agent/sessions", "claude": HOME / ".claude/projects"}
-PROCESSES = ("pi", "claude", "agy")
+PROCESSES = ("pi", "claude", "agy", "codex")
 # The calling agent's own session, so it can tell its files from other sessions' files.
 OWN_IDS = {os.environ.get(v) for v in ("CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID")} - {
     None,
