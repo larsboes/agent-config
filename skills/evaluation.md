@@ -32,6 +32,17 @@ Ask it to name the route without acting. Record wrong choices, including unneces
 | 8 | [pi-handoff](pi-handoff/SKILL.md) | The user needs a visible worker, not a headless challenge. |
 | 9 | [vision](vision/SKILL.md) | A lasting rule for many choices, not one decision or a constraint check. |
 
+## Apple interface reviews
+
+Use [UI design review](ui-ux-design/SKILL.md) for these cases. Check the source choice as well as the recommendation.
+
+| Request | Expected result |
+|---|---|
+| Review an iOS tab that starts an export instead of switching views. | Read Tab bars, Best practices. Separate Apple's navigation guidance from your choice of where to put Export. |
+| Review a Mac content card that uses Liquid Glass. | Read Materials, Liquid Glass. Distinguish the content layer from floating controls. Do not fetch unrelated pages. |
+| Check a Watch layout offline without a supplied guideline. | Mark Apple guidance unverified. Give a testable observation without inventing a citation. |
+| Review checkout on a website in iPhone Safari. | Review the web task without loading Apple guidance unless requested. |
+
 ## Writing
 
 Use this fictional source for all three tasks. Do not edit a real vault.
