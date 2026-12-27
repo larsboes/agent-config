@@ -119,7 +119,7 @@ The cases test judgment manually. The automated checks cover file layout and ref
 | [`controlled-english`](skills/controlled-english/SKILL.md) | Rewrite instructions so that an agent cannot misread them |
 | [`human-writing`](skills/human-writing/SKILL.md) | Draft and revise prose for people |
 | [`knowledge-structure`](skills/knowledge-structure/SKILL.md) | Decide where a fact goes, and how to link and cite it |
-| [`ui-ux-design`](skills/ui-ux-design/SKILL.md) | Review one screen or interaction |
+| [`ui-ux-design`](skills/ui-ux-design/SKILL.md) | Review one screen or interaction. Check [Apple guidance](skills/ui-ux-design/references/apple.md) on demand. |
 | [`vision`](skills/vision/SKILL.md) | Write the one-page note that decides which changes fit a project |
 | [`watch-video`](skills/watch-video/SKILL.md) | Watch a video link or file, and keep private videos offline |
 | [`wrap-up`](skills/wrap-up/SKILL.md) | Finish a task in a fixed order: check, prove, review, install, docs, commit, report |
@@ -190,6 +190,7 @@ This setup depends on these projects, includes parts of them or takes ideas from
 | [Matt Pocock's skills](https://github.com/mattpocock/skills) | Inspiration | `writing-for-agents` was the checklist for shortening the skills. `diagnosing-bugs` gave `root-cause` its failing command. |
 | [LifeOS](https://github.com/danielmiessler/LifeOS) | Adapted from | The `council` and `first-principles` skills follow its methods |
 | [agent-browser](https://github.com/vercel-labs/agent-browser) | Dependency, source | Browser command line behind the skill of the same name |
+| [Apple Design Skill](https://github.com/dickwu/apple-design-skill) | Inspiration | Match a review question to a specific Apple guideline and distinguish it from design judgment |
 | [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance) | Source | Pinned guides on current HTML, CSS and client JavaScript |
 | [asd-ste100-skill](https://github.com/danyuchn/asd-ste100-skill) | Source | Origin of the `controlled-english` skill |
 | [human-voice](https://github.com/stephenoffer/human-voice) | Source | Linter in `human-writing` |
