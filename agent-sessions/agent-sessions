@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Show which agent sessions work in which repository and which files each one changed.
+"""Show which agent sessions work in which repository, what each one is about and which files it changed.
 
   agent-sessions [--minutes N] [--json] [PATH]
 
@@ -8,6 +8,10 @@ repository it lists those sessions (live when an agent process runs in that fold
 uncommitted files each one edited with an edit tool, the files its shell commands name (they
 may only have been read), and uncommitted files no session touched (a person or a script).
 With PATH, only the repository that contains PATH is shown.
+
+"Your turn" means that the agent ended its turn. A background job can still wake it. A session that
+waits for a permission counts as working, because its log does not say so. The sentence below a
+session is Claude Code's own summary. It is left out when you wrote something after it.
 
 Sources: Pi logs in ~/.pi/agent/sessions, Claude Code logs in ~/.claude/projects (edit,
 write and shell tool calls), running `pi`, `claude`, `agy` and `codex` processes, and `git status`.
@@ -50,8 +54,58 @@ def tool_calls(entry, agent):
     ]
 
 
+def text_of(content):
+    """The text of a message, without tool calls, tool results and thinking."""
+    if isinstance(content, str):
+        return content
+    return " ".join(
+        b.get("text") or ""
+        for b in content or []
+        if isinstance(b, dict) and b.get("type") == "text"
+    )
+
+
+class Story:
+    """What a session is about and whose turn it is, read from its log entry by entry."""
+
+    def __init__(self):
+        self.title = self.prompt = self.summary = None
+        self.yours = False
+
+    def read(self, entry):
+        kind = entry.get("type")
+        if kind == "ai-title":
+            self.title = entry.get("aiTitle") or self.title
+        elif kind == "custom-title":
+            self.title = entry.get("customTitle") or self.title
+        elif kind == "session_info":  # Pi
+            self.title = entry.get("name") or self.title
+        elif kind == "system" and entry.get("subtype") == "away_summary":
+            self.summary = entry.get("content") or None
+        if entry.get("isSidechain") or entry.get("isMeta"):
+            return
+        message = entry.get("message") or {}
+        role = message.get("role")
+        if role == "assistant":
+            stop = message.get("stop_reason") or message.get("stopReason")
+            self.yours = stop in ("end_turn", "stop_sequence", "stop")
+        elif role == "user":
+            self.yours = False
+            text = text_of(message.get("content")).strip()
+            if text and not text.startswith("<"):  # not a tool result or a command
+                self.prompt = self.prompt or " ".join(text.split())
+                self.summary = None
+
+    def fields(self):
+        return {
+            "title": self.title or (self.prompt or "")[:80] or None,
+            "summary": self.summary,
+            "turn": "yours" if self.yours else "agent",
+        }
+
+
 def read_session(agent, path):
-    cwd, edited, commands = None, [], []
+    cwd, edited, commands, story = None, [], [], Story()
     with path.open(errors="replace") as f:
         for line in f:
             try:
@@ -59,6 +113,7 @@ def read_session(agent, path):
             except json.JSONDecodeError:
                 continue
             cwd = cwd or entry.get("cwd")
+            story.read(entry)
             for name, args in tool_calls(entry, agent):
                 target = (
                     args.get("path")
@@ -79,6 +134,7 @@ def read_session(agent, path):
         "last": modified,
         "edited": sorted(set(edited)),
         "commands": "\n".join(commands),
+        **story.fields(),
     }
 
 
@@ -188,7 +244,11 @@ def report(minutes, only=None):
                 {
                     "agent": s["agent"],
                     "id": s["id"],
+                    "title": s["title"],
+                    "summary": s["summary"],
+                    "turn": s["turn"],
                     "last": s["last"].astimezone().strftime("%H:%M"),
+                    "last_at": s["last"].isoformat(timespec="seconds"),
                     "live": seen[s["agent"]] <= data["live"][s["agent"]],
                     "you": s["id"] in OWN_IDS,
                     "files": [str(Path(f).relative_to(root)) for f in mine],
@@ -222,15 +282,21 @@ def markdown(result, minutes):
             f"Live agent processes: {live}.",
         ]
         for s in repo["sessions"]:
-            state = ("live" if s["live"] else "idle") + (", you" if s["you"] else "")
+            state = "idle"
+            if s["live"]:
+                state = "live, " + ("your turn" if s["turn"] == "yours" else "working")
+            state += ", you" if s["you"] else ""
             files = (
                 "edited " + ", ".join(s["files"])
                 if s["files"]
                 else "no uncommitted edits"
             )
+            title = f"{s['title']}. " if s["title"] else ""
             out.append(
-                f"- {s['agent']} {s['id'][:8]} ({state}, last {s['last']}): {files}"
+                f"- {s['agent']} {s['id'][:8]} ({state}, last {s['last']}): {title}{files[0].upper()}{files[1:]}"
             )
+            if s["live"] and s["summary"]:
+                out.append(f"  - {s['summary']}")
             if s["maybe"]:
                 out.append(
                     f"  - named in its shell commands, maybe changed: {', '.join(s['maybe'])}"
