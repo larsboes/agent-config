@@ -97,7 +97,7 @@ Codex hooks cannot ask. A command that is hard to undo is therefore blocked, and
 |---|---|
 | [`claude-statusline`](statusline/claude-statusline) | Shows the model, context use and quota use in Claude Code's status line. Needs `jq`. |
 | [`lint-edit`](lint-edit/lint-edit) | Lints one file right after an agent edits it. Wired for Claude Code and Pi. A linter that is not installed is skipped. |
-| [`agent-sessions`](agent-sessions/agent-sessions) | Lists the agent sessions active in a repository and the uncommitted files each one edited |
+| [`agent-sessions`](agent-sessions/agent-sessions) | Lists the agent sessions active in each repository: what each one is about, whose turn it is and the uncommitted files it edited |
 | [`council`](council/council) | Puts one decision to a model from each of Anthropic, OpenAI and Google, through the `claude`, `pi` and `agy` command lines. Your question goes to all three. |
 | [`watch-video`](watch-video/watch-video) | Answers a question about a video from its picture and sound, through `agy`. `--private` makes frames and a transcript on the Mac instead. |
 | [`contain`](contain/README.md) | Runs an agent in a macOS sandbox with a network allowlist |

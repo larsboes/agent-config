@@ -88,6 +88,69 @@ class Sessions(unittest.TestCase):
     def test_path_filter(self):
         self.assertEqual(tool.report(60, str(self.tmp)), [])
 
+    def add(self, agent, *entries):
+        [log] = tool.LOGS[agent].glob("*.jsonl")
+        with log.open("a") as f:
+            f.write("".join("\n" + json.dumps(e) for e in entries))
+        [repo] = tool.report(60)
+        return next(s for s in repo["sessions"] if s["agent"] == agent), repo
+
+    def says(self, stop, **more):
+        content = [{"type": "text", "text": "Done."}]
+        message = {"role": "assistant", "content": content, **stop}
+        return {"type": "assistant", "message": message, **more}
+
+    def test_title_turn_and_summary(self):
+        away = {
+            "type": "system",
+            "subtype": "away_summary",
+            "content": "Waits for you.",
+        }
+        session, repo = self.add(
+            "claude",
+            {"type": "ai-title", "aiTitle": "Fix the map"},
+            self.says({"stop_reason": "end_turn"}),
+            away,
+        )
+        self.assertEqual(session["title"], "Fix the map")
+        self.assertEqual(session["turn"], "yours")
+        self.assertEqual(session["summary"], "Waits for you.")
+        shown = tool.markdown([repo], 60)
+        self.assertIn("(live, your turn, you, last", shown)
+        self.assertIn("Fix the map. Edited b.md", shown)
+        self.assertIn("  - Waits for you.", shown)
+
+    def test_a_new_prompt_drops_the_old_summary(self):
+        session, _ = self.add(
+            "claude",
+            self.says({"stop_reason": "end_turn"}),
+            {"type": "system", "subtype": "away_summary", "content": "Waits for you."},
+            {"type": "user", "message": {"role": "user", "content": "go on"}},
+        )
+        self.assertIsNone(session["summary"])
+        self.assertEqual(session["turn"], "agent")
+
+    def test_a_tool_result_or_a_subagent_does_not_end_the_turn(self):
+        result = [{"type": "tool_result", "content": "ok"}]
+        session, _ = self.add(
+            "claude",
+            {"type": "user", "message": {"role": "user", "content": result}},
+            self.says({"stop_reason": "end_turn"}, isSidechain=True),
+        )
+        self.assertEqual(session["turn"], "agent")
+
+    def test_without_a_title_the_first_prompt_stands_in(self):
+        session, _ = self.add("claude")
+        self.assertEqual(session["title"], "hi")
+
+    def test_pi_name_and_turn(self):
+        session, _ = self.add(
+            "pi",
+            {"type": "session_info", "name": "handoff-map"},
+            self.says({"stopReason": "stop"}),
+        )
+        self.assertEqual((session["title"], session["turn"]), ("handoff-map", "yours"))
+
 
 if __name__ == "__main__":
     unittest.main()
