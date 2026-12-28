@@ -130,6 +130,21 @@ class Sessions(unittest.TestCase):
         self.assertIsNone(session["summary"])
         self.assertEqual(session["turn"], "agent")
 
+    def test_a_compaction_while_idle_keeps_the_turn_and_the_summary(self):
+        compaction = {
+            "type": "user",
+            "isCompactSummary": True,
+            "message": {"role": "user", "content": "This session is continued."},
+        }
+        session, _ = self.add(
+            "claude",
+            self.says({"stop_reason": "end_turn"}),
+            {"type": "system", "subtype": "away_summary", "content": "Waits for you."},
+            compaction,
+        )
+        self.assertEqual(session["turn"], "yours")
+        self.assertEqual(session["summary"], "Waits for you.")
+
     def test_a_tool_result_or_a_subagent_does_not_end_the_turn(self):
         result = [{"type": "tool_result", "content": "ok"}]
         session, _ = self.add(
