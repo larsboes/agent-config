@@ -3,33 +3,44 @@
 
   agent-sessions [--minutes N] [--json] [PATH]
 
-A session counts when its log changed in the last N minutes (default 120). For each
+A session counts when it is live or its log changed in the last N minutes (default 120). For each
 repository it lists those sessions (live when an agent process runs in that folder), the
 uncommitted files each one edited with an edit tool, the files its shell commands name (they
 may only have been read), and uncommitted files no session touched (a person or a script).
 With PATH, only the repository that contains PATH is shown.
 
-"Your turn" means that the agent ended its turn. A background job can still wake it. A session that
-waits for a permission counts as working, because its log does not say so. The sentence below a
-session is Claude Code's own summary. It is left out when you wrote something after it.
+"Your turn" means that the agent ended its turn or waits for your answer. A session that waits for
+its own background agents counts as working. "A command still runs" stands beside "your turn", because
+it can be a server or something that wakes the session later. For a live Claude Code session, Claude
+Code's own record decides. A Pi session that waits for a permission counts as working, because its log
+does not say so. The sentence below a session is Claude Code's own summary. It is left out when you
+wrote something after it.
 
 Sources: Pi logs in ~/.pi/agent/sessions, Claude Code logs in ~/.claude/projects (edit,
-write and shell tool calls), running `pi`, `claude`, `agy` and `codex` processes, and `git status`.
-Antigravity and Codex logs are not read, so both show only as a live process.
+write and shell tool calls), Claude Code's record of each running session in ~/.claude/sessions,
+running `pi`, `claude`, `agy` and `codex` processes, and `git status`. Antigravity and Codex logs are
+not read. Their title and turn come from what they report to Rex, when they run there.
 """
 
 import argparse
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from functools import cache
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 HOME = Path.home()
 LOGS = {"pi": HOME / ".pi/agent/sessions", "claude": HOME / ".claude/projects"}
+# One file for each running Claude Code process, with its session and state. Not documented by
+# Anthropic. Without it, the log decides.
+CLAUDE_RUNS = HOME / ".claude/sessions"
 PROCESSES = ("pi", "claude", "agy", "codex")
+# https://www.superlogical.com/rex/docs/build/program-status.md
+REX_TURNS = {"working": "agent", "done": "yours", "blocked": "yours", "error": "yours"}
 # The calling agent's own session, so it can tell its files from other sessions' files.
 OWN_IDS = {os.environ.get(v) for v in ("CLAUDE_CODE_SESSION_ID", "PI_SESSION_ID")} - {
     None,
@@ -40,6 +51,7 @@ EDIT_TOOLS = {
     "claude": {"Edit", "Write", "NotebookEdit", "MultiEdit"},
 }
 SHELL_TOOLS = {"pi": "bash", "claude": "Bash"}
+BROKEN_OFF = ("aborted", "error")  # Pi
 
 
 def tool_calls(entry, agent):
@@ -65,12 +77,30 @@ def text_of(content):
     )
 
 
+def tool_results(message):
+    """The text of each tool result in one message."""
+    content = message.get("content")
+    return [
+        b["content"] if isinstance(b.get("content"), str) else text_of(b.get("content"))
+        for b in (content if isinstance(content, list) else [])
+        if isinstance(b, dict) and b.get("type") == "tool_result"
+    ]
+
+
 class Story:
     """What a session is about and whose turn it is, read from its log entry by entry."""
 
+    # The start of a background agent or workflow, as its tool answers. The notice of its end has the same id.
+    STARTED = re.compile(
+        r"(?:Workflow launched in background\. Task ID: |Async agent launched .*?agentId: )(\w+)",
+        re.S,
+    )
+    ENDED = re.compile(r"<task-id>(\w+)</task-id>")
+
     def __init__(self):
-        self.title = self.prompt = self.summary = None
+        self.title = self.prompt = self.summary = self.at = None
         self.yours = False
+        self.background = {}  # id: when it started
 
     def read(self, entry):
         kind = entry.get("type")
@@ -87,12 +117,17 @@ class Story:
             return
         message = entry.get("message") or {}
         role = message.get("role")
+        if role in ("assistant", "user"):
+            self.at = entry.get("timestamp") or self.at
         if role == "assistant":
             stop = message.get("stop_reason") or message.get("stopReason")
-            self.yours = stop in ("end_turn", "stop_sequence", "stop")
+            self.yours = stop in ("end_turn", "stop_sequence", "stop", *BROKEN_OFF)
         elif role == "user":
-            self.yours = False
+            for result in tool_results(message):
+                if started := self.STARTED.match(result):
+                    self.background[started[1]] = self.at or ""
             text = text_of(message.get("content")).strip()
+            self.yours = text.startswith("[Request interrupted")
             if text and not text.startswith("<"):  # not a tool result or a command
                 self.prompt = self.prompt or " ".join(text.split())
                 self.summary = None
@@ -102,6 +137,7 @@ class Story:
             "title": self.title or (self.prompt or "")[:80] or None,
             "summary": self.summary,
             "turn": "yours" if self.yours else "agent",
+            "background": self.background,
         }
 
 
@@ -115,6 +151,9 @@ def read_session(agent, path):
                 continue
             cwd = cwd or entry.get("cwd")
             story.read(entry)
+            if story.background and "<task-id>" in line:
+                for id in Story.ENDED.findall(line):
+                    story.background.pop(id, None)
             for name, args in tool_calls(entry, agent):
                 target = (
                     args.get("path")
@@ -127,13 +166,14 @@ def read_session(agent, path):
                     commands.append(str(args["command"]))
     if not cwd:
         return None
-    modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+    # The time of the last message, not of the file: Claude Code also touches the log of an idle session.
+    last = story.at and datetime.fromisoformat(story.at)
     return {
         "agent": agent,
         "id": path.stem[-36:],
         "cwd": str(Path(cwd).resolve()),
-        "last": modified,
-        "edited": sorted(set(edited)),
+        "last": last or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc),
+        "edited": edited,
         "commands": "\n".join(commands),
         **story.fields(),
     }
@@ -149,13 +189,17 @@ def named_in_shell(session, root, file):
     return any("/" in n and n in session["commands"] for n in names)
 
 
-def recent_sessions(minutes):
+def recent_sessions(minutes, live=()):
+    """The sessions whose log changed in the last minutes, and those with an id in `live`."""
     now = datetime.now(timezone.utc).timestamp()
     for agent, root in LOGS.items():
         if not root.is_dir():
             continue
         for path in root.rglob("*.jsonl"):
-            if "subagents" in path.parts or now - path.stat().st_mtime > minutes * 60:
+            if "subagents" in path.parts:
+                continue
+            old = now - path.stat().st_mtime > minutes * 60
+            if old and path.stem[-36:] not in live:
                 continue
             session = read_session(agent, path)
             if session:
@@ -163,7 +207,7 @@ def recent_sessions(minutes):
 
 
 def live_processes():
-    """(agent, cwd) of each running agent process. Uses `ps`, not `pgrep`: inside Pi's shell
+    """(agent, cwd, pid) of each running agent process. Uses `ps`, not `pgrep`: inside Pi's shell
     `pgrep` finds no process (checked 2026-12-17), while `ps` and `lsof` work."""
     found = []
     listing = subprocess.run(
@@ -180,10 +224,49 @@ def live_processes():
         ).stdout
         cwd = next((x[1:] for x in out.splitlines() if x.startswith("n")), None)
         if cwd:
-            found.append((agent.strip(), str(Path(cwd).resolve())))
+            found.append((agent.strip(), str(Path(cwd).resolve()), int(pid)))
     return found
 
 
+def claude_run(pid):
+    """Claude Code's record of one process: its session, its state and what it waits for."""
+    try:
+        run = json.loads((CLAUDE_RUNS / f"{pid}.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return run if isinstance(run, dict) else {}
+
+
+def rex(*args):
+    try:
+        done = subprocess.run(
+            ["rex", "--autostart=false", *args],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        return json.loads(done.stdout)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return {}
+
+
+def rex_reports():
+    """What each program in a Rex pane says about itself, by process id. Empty without Rex."""
+    found = {}
+    for session in rex("session", "ls", "--json").get("sessions") or []:
+        at = ("-s", session["session_id"])
+        for block in rex("block", "ls", *at, "--json").get("blocks") or []:
+            status = rex(
+                "block", "call", "program_status", *at, "-b", block["block_id"]
+            )
+            for record in status.get("records") or []:
+                # A record with an id is a background task of the program.
+                if not record.get("id") and record.get("owner"):
+                    found[record["owner"]["pid"]] = record
+    return found
+
+
+@cache
 def repo_root(path):
     result = subprocess.run(
         ["git", "-C", path, "rev-parse", "--show-toplevel"],
@@ -197,7 +280,11 @@ def repo_root(path):
 
 def changed_files(root):
     out = subprocess.run(
-        ["git", "-C", root, "status", "--porcelain", "-z", "--untracked-files=all"],
+        # Without the option, `git status` can take the index lock and make a commit fail.
+        [
+            *("git", "--no-optional-locks", "-C", root),
+            *("status", "--porcelain", "-z", "--untracked-files=all"),
+        ],
         capture_output=True,
         text=True,
     ).stdout
@@ -206,39 +293,100 @@ def changed_files(root):
     while i < len(entries):
         entry = entries[i]
         if len(entry) > 3:
-            files.append(str(Path(root, entry[3:]).resolve()))
+            # Not resolved: a changed link can point outside of the repository.
+            files.append(str(Path(root, entry[3:])))
             if entry[0] in "RC":  # a rename lists the old path next; skip it
                 i += 1
         i += 1
     return files
 
 
+def turn_of(session, run):
+    """Whose turn it is in a live session. Claude Code's own record decides before the log."""
+    if run.get("status") in ("busy", "waiting"):
+        return "agent" if run["status"] == "busy" else "yours"
+    # A background agent ends with the process that started it.
+    process = run.get("startedAt", 0) / 1000
+    if any(
+        not at or datetime.fromisoformat(at).timestamp() >= process
+        for at in session["background"].values()
+    ):
+        return "agent"
+    return session["turn"]
+
+
+def works_in(session, root):
+    """The repository that most of the last edits changed, when it is not the session's own."""
+    folders = (
+        next(str(p) for p in Path(f).parents if p.is_dir())
+        for f in session["edited"][-10:]
+    )
+    found = Counter(r for r in map(repo_root, folders) if r)
+    most = found.most_common(1)
+    return most[0][0] if most and most[0][0] != root else None
+
+
+def unread_session(agent, cwd, record):
+    """A live agent whose log is not read, with what it says about itself in Rex."""
+    at = record.get("updated_at")
+    return {
+        "agent": agent,
+        "id": None,
+        "cwd": cwd,
+        "last": datetime.fromisoformat(at) if at else None,
+        "edited": [],
+        "commands": "",
+        "title": record.get("title") or record.get("msg"),
+        "summary": None,
+        "turn": REX_TURNS.get(record.get("state")),
+        "background": {},
+    }
+
+
 def report(minutes, only=None):
-    repos = defaultdict(lambda: {"sessions": [], "live": Counter()})
-    for session in recent_sessions(minutes):
-        root = repo_root(session["cwd"])
-        if root:
-            repos[root]["sessions"].append(session)
-    for agent, cwd in live_processes():
-        root = repo_root(cwd)
-        if root:
-            repos[root]["live"][agent] += 1
+    repos = defaultdict(
+        lambda: {"sessions": [], "live": Counter(), "guessed": Counter()}
+    )
+    runs, unread = {}, []
+    for agent, cwd, pid in live_processes():
+        repo = repos[repo_root(cwd) or cwd]
+        repo["live"][agent] += 1
+        run = claude_run(pid) if agent == "claude" else {}
+        if run.get("sessionId"):
+            runs[run["sessionId"]] = run
+        elif agent in LOGS:
+            repo["guessed"][agent] += 1
+        else:
+            unread.append((agent, cwd, pid))
+    found = list(recent_sessions(minutes, runs))
+    records = rex_reports() if unread else {}
+    found += [unread_session(a, cwd, records.get(pid, {})) for a, cwd, pid in unread]
+    for session in found:
+        repos[repo_root(session["cwd"]) or session["cwd"]]["sessions"].append(session)
     if only:
-        wanted = repo_root(only)
+        wanted = repo_root(only) or str(Path(only).resolve())
         repos = {r: v for r, v in repos.items() if r == wanted}
     result = []
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
     for root, data in sorted(repos.items()):
         changed = changed_files(root)
         sessions, attributed = [], set()
-        # With N live processes of an agent here, its N most recent sessions count as live.
+        # Without a record, the N most recent sessions of an agent count as live when N of its
+        # processes run here.
         seen = Counter()
-        for s in sorted(data["sessions"], key=lambda s: s["last"], reverse=True):
-            seen[s["agent"]] += 1
-            mine = [f for f in changed if f in s["edited"]]
+        for s in sorted(
+            data["sessions"], key=lambda s: s["last"] or oldest, reverse=True
+        ):
+            run = runs.get(s["id"], {})
+            state = run.get("status")
+            live = bool(run) or s["agent"] not in LOGS
+            if not live:
+                seen[s["agent"]] += 1
+                live = seen[s["agent"]] <= data["guessed"][s["agent"]]
+            edited = set(s["edited"])
+            mine = [f for f in changed if f in edited]
             maybe = [
-                f
-                for f in changed
-                if f not in s["edited"] and named_in_shell(s, root, f)
+                f for f in changed if f not in edited and named_in_shell(s, root, f)
             ]
             attributed.update(mine + maybe)
             sessions.append(
@@ -247,11 +395,14 @@ def report(minutes, only=None):
                     "id": s["id"],
                     "title": s["title"],
                     "summary": s["summary"],
-                    "turn": s["turn"],
-                    "last": s["last"].astimezone().strftime("%H:%M"),
-                    "last_at": s["last"].isoformat(timespec="seconds"),
-                    "live": seen[s["agent"]] <= data["live"][s["agent"]],
+                    "turn": turn_of(s, run) if live else s["turn"],
+                    "waits_for": run.get("waitingFor") if state == "waiting" else None,
+                    "command_runs": state == "shell",
+                    "last": s["last"] and s["last"].astimezone().strftime("%H:%M"),
+                    "last_at": s["last"] and s["last"].isoformat(timespec="seconds"),
+                    "live": live,
                     "you": s["id"] in OWN_IDS,
+                    "works_in": works_in(s, root) if live else None,
                     "files": [str(Path(f).relative_to(root)) for f in mine],
                     "maybe": [str(Path(f).relative_to(root)) for f in maybe],
                 }
@@ -283,19 +434,28 @@ def markdown(result, minutes):
             f"Live agent processes: {live}.",
         ]
         for s in repo["sessions"]:
-            state = "idle"
-            if s["live"]:
-                state = "live, " + ("your turn" if s["turn"] == "yours" else "working")
-            state += ", you" if s["you"] else ""
-            files = (
-                "edited " + ", ".join(s["files"])
-                if s["files"]
-                else "no uncommitted edits"
-            )
+            state = ["live" if s["live"] else "idle"]
+            if s["live"] and s["turn"]:
+                state.append("your turn" if s["turn"] == "yours" else "working")
+            if s["waits_for"]:
+                state.append(f"waits for: {s['waits_for']}")
+            if s["command_runs"]:
+                state.append("a command still runs")
+            if s["you"]:
+                state.append("you")
+            if s["last"]:
+                state.append(f"last {s['last']}")
+            if s["agent"] not in LOGS:
+                files = "Its edits are not known"
+            elif s["files"]:
+                files = "Edited " + ", ".join(s["files"])
+            else:
+                files = "No uncommitted edits"
+            name = f"{s['agent']} {s['id'][:8]}" if s["id"] else s["agent"]
             title = f"{s['title']}. " if s["title"] else ""
-            out.append(
-                f"- {s['agent']} {s['id'][:8]} ({state}, last {s['last']}): {title}{files[0].upper()}{files[1:]}"
-            )
+            out.append(f"- {name} ({', '.join(state)}): {title}{files}")
+            if s["works_in"]:
+                out.append(f"  - works in {s['works_in'].replace(str(HOME), '~')}")
             if s["live"] and s["summary"]:
                 out.append(f"  - {s['summary']}")
             if s["maybe"]:
