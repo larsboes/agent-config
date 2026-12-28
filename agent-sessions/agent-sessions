@@ -82,7 +82,8 @@ class Story:
             self.title = entry.get("name") or self.title
         elif kind == "system" and entry.get("subtype") == "away_summary":
             self.summary = entry.get("content") or None
-        if entry.get("isSidechain") or entry.get("isMeta"):
+        # A compaction stores its summary as a user message, but nobody wrote to the session.
+        if any(entry.get(k) for k in ("isSidechain", "isMeta", "isCompactSummary")):
             return
         message = entry.get("message") or {}
         role = message.get("role")
