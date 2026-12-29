@@ -292,20 +292,20 @@ class Sessions(unittest.TestCase):
         at = "2026-01-02T03:04:05.123456789+01:00"
         tool.live_processes = lambda: [
             ("agy", str(folder), 8),
-            ("codex", str(folder), 9),
+            ("agy", str(folder), 9),
         ]
         tool.rex_reports = lambda: {
             8: {"state": "blocked", "title": "Draw a map", "updated_at": at}
         }
         plain = next(r for r in tool.report(60) if r["repo"] == str(folder))
-        by_agent = {s["agent"]: s for s in plain["sessions"]}
-        agy, codex = by_agent["agy"], by_agent["codex"]
+        agy = next(s for s in plain["sessions"] if s["title"])
+        silent = next(s for s in plain["sessions"] if not s["title"])
         self.assertEqual((agy["title"], agy["turn"]), ("Draw a map", "yours"))
         self.assertEqual(agy["last_at"], "2026-01-02T03:04:05+01:00")
-        self.assertEqual((codex["title"], codex["turn"]), (None, None))
+        self.assertEqual((silent["title"], silent["turn"]), (None, None))
         shown = tool.markdown([plain], 60)
         self.assertIn("- agy (live, your turn, last ", shown)
-        self.assertIn("- codex (live): Its edits are not known", shown)
+        self.assertIn("- agy (live): Its edits are not known", shown)
 
     def test_without_a_title_the_first_prompt_stands_in(self):
         session, _ = self.add("claude")
