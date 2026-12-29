@@ -36,7 +36,7 @@
     "skills/watch-video",
     "skills/wrap-up"
   ],
-  "prompts": ["claude", "pi", "agy", "codex"],
+  "prompts": ["claude", "pi", "agy"],
   "hooks": [
     {
       "name": "claude-statusline",
@@ -66,14 +66,6 @@
       "file": "~/.gemini/config/hooks.json",
       "add": {"command-guard": {
         "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "{bun} {repo}/guard/agy-hook.ts", "timeout": 10}]}]
-      }}
-    },
-    {
-      "name": "codex-guard",
-      "agent": "codex",
-      "file": "~/.codex/hooks.json",
-      "add": {"hooks": {
-        "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "{bun} {repo}/guard/codex-hook.ts", "timeout": 10}]}]
       }}
     },
     {
