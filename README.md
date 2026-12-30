@@ -64,10 +64,17 @@ hook entries, the `agy-permissions` rules, generated prompts and that record. Re
 
 ### Guards
 
-[`guard/`](guard) holds one set of rules for Pi, Claude Code and Antigravity. They block a command that reads a
-secret file or prints secret variables. They ask you first about a command that is hard to undo,
-such as `git reset --hard`, or `rm -r` or `find -delete` outside build output. Claude Code and Antigravity call them as
-`PreToolUse` hooks. Pi uses them through [`command-guard.ts`](pi/README.md).
+[`guard/`](guard) holds the rules for Pi, Claude Code, Antigravity and Codex. Claude Code, Antigravity and Codex call them
+as `PreToolUse` hooks. Pi uses them through [`command-guard.ts`](pi/README.md). There are two sets. `light` in
+[`guard.json`](#private-overlay) names the agents that get the lighter one:
+
+| | Strict (default) | Lighter |
+|---|---|---|
+| Secret files | Blocks a command that names one, also in a note or a search pattern | Blocks a command that reads one that exists. On another host, each name counts. |
+| Templates and code, such as `.env.example` and `token.ts` | Blocked | Allowed |
+| Secret variables and the password store | Blocked | Blocked |
+| `rm -r` and `find -delete` outside build output | Asks you | Refuses and names `trash`, so the agent goes on by itself. On another host it asks you. |
+| `git reset --hard`, `git clean`, force push, history rewrite, disk erase, `sudo` | Asks you | Asks you |
 
 They catch accidents. They are not a sandbox. In Claude Code the hook covers only the Bash tool, so
 also add `permissions.deny` rules for the Read and Edit tools.
@@ -80,7 +87,10 @@ Restart open Antigravity sessions after a change.
 
 ### Codex
 
-Codex gets the shared prompt and the skills. No guard is installed for it, and its sandbox and approval settings are your own.
+Codex gets the shared prompt, the skills and the guard. Its sandbox and approval settings are your own.
+
+Codex skips a new or changed hook until you trust it: open `/hooks` in the CLI, or **Settings > Hooks** in the app.
+A Codex hook cannot ask, so [`codex-hook.ts`](guard/codex-hook.ts) refuses a command that is hard to undo and tells the agent to show it to you.
 
 The prompt and a long project `AGENTS.md` together can exceed the 32 KiB that Codex reads by default. It drops the rest.
 The installer does not manage `~/.codex/config.toml`, because Codex writes to it. Add this line above the first table:
@@ -163,7 +173,7 @@ Every file is optional:
 | `prompt/project.md`, `prompt/profile.md`, `prompt/preferences.md` | Added to every agent's prompt |
 | `prompt/core.md`, `prompt/<agent>.part.md` | Replaces the shared file of the same name |
 | `install.json` | Adds `commands`, `extensions` and `skills`, with paths relative to the overlay. `skip` names entries to leave out: a file or folder name, a hook name, or `claude-prompt`, `pi-prompt`, `agy-prompt`. |
-| `guard.json` | `vault` names a folder of private notes. `protected` lists paths inside it that no agent may touch. `addresses` lists web addresses that no agent may open with a shell command. It stops a careless read, not a program that builds the address itself. Inside the vault, recursive deletion is blocked. If the file is invalid, the guards block every call that they check. |
+| `guard.json` | `vault` names a folder of private notes. `protected` lists paths inside it that no agent may touch. `addresses` lists web addresses that no agent may open with a shell command. It stops a careless read, not a program that builds the address itself. `light` lists the agents with the [lighter rules](#guards): `claude`, `pi`, `agy`, `codex`. Inside the vault, recursive deletion is blocked. If the file is invalid, the guards block every call that they check. |
 | `folder-gate.json`, `folder-models.json` | [Pi folder rules](pi/README.md) |
 | `watch-video.json` | Names another downloader for a host. `watch-video --help` shows the format. |
 | `night-queue/allowlists/<repo>.txt`, `night-queue/config.json` | The commands that the night queue may run, and its schedule |

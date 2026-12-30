@@ -1,8 +1,7 @@
 /**
  * Secret-file and secret-command rules shared by every agent guard.
  *
- * Pi: ../pi/command-guard.ts. Antigravity: ./agy-hook.ts. Pure functions only,
- * so every guard blocks the same paths and commands.
+ * The strict set. ./policy.ts chooses between it and ./light-rules.ts for each agent.
  */
 
 import { existsSync, realpathSync } from "node:fs";
@@ -102,8 +101,8 @@ function canonicalPath(rawPath: string, cwd: string): string {
   return resolve(realpathSync(existing), ...missingSegments);
 }
 
-export function isSecretToolPath(rawPath: string, cwd: string): boolean {
-  return isSecretPath(rawPath) || isSecretPath(canonicalPath(rawPath, cwd));
+export function isSecretToolPath(rawPath: string, cwd: string, matches = isSecretPath): boolean {
+  return matches(rawPath) || matches(canonicalPath(rawPath, cwd));
 }
 
 /** Build a readable list of matched patterns for the block reason. */
@@ -121,7 +120,7 @@ export function matchReason(path: string): string {
  * mistaken for reading a dotenv file. A genuine `.env` path in the same command
  * survives the removal and still blocks it.
  */
-const ENV_NAMESPACE = /\b(?:process|import\.meta|Deno|Bun)\.env\b|\bos\.environ\b|\$env:(?=[A-Za-z_])/g;
+export const ENV_NAMESPACE = /\b(?:process|import\.meta|Deno|Bun)\.env\b|\bos\.environ\b|\$env:(?=[A-Za-z_])/g;
 
 /**
  * A field in a jq string, such as `"\(.key)"`. `.key` looks like a key file there. Only the whole
@@ -134,7 +133,7 @@ const JQ_INTERPOLATION = /\\\((?:\.[A-Za-z_]\w*)+\)/g;
  * host, so it runs there and cannot read a file on this machine. It is blanked out before the
  * rules run. A local `rex send` (no `-S`) and every other part of the command are still checked.
  */
-const REMOTE_REX_MESSAGE =
+export const REMOTE_REX_MESSAGE =
   /\brex\s+(?:-[A-Za-z-]+\s+\S+\s+)*-S\s+\S+\s+(?:-[A-Za-z-]+\s+\S+\s+)*send\s+(?:-[A-Za-z-]+\s+\S+\s+)*(?:'[^']*'|"(?:[^"\\$`]|\\.)*")/g;
 
 /**
@@ -172,7 +171,7 @@ function secretPathsIn(command: string): string[] {
  * reads a quoted path (`python3 -c "open('.env').read()"`). It needs both a quoted path AND a verb
  * that only ever writes text, and `grep -n TOKEN .env` still blocks because there the path is bare.
  */
-function onlyMentionsSecretPath(command: string, probe: string): boolean {
+export function onlyMentionsSecretPath(command: string, probe: string): boolean {
   const firstWord = (command.trim().split(/[\s;|&(]+/)[0] ?? "").toLowerCase();
   if (firstWord !== "printf" && firstWord !== "echo") return false;
   if (!/['"][^'"]*\.(?:env|secrets?)(?:\.[A-Za-z0-9_.-]+)?[^'"]*['"]/.test(probe)) return false;
@@ -184,7 +183,7 @@ function onlyMentionsSecretPath(command: string, probe: string): boolean {
   return secretPathsIn(without(probe, writers)).length === 0;
 }
 
-const RUNS_INPUT = /^(?:xargs|parallel|eval|read|source|\.|ssh|sh|bash|zsh|dash|ksh|python[\d.]*|node|bun|deno|perl|ruby|php|osascript)$/;
+export const RUNS_INPUT = /^(?:xargs|parallel|eval|read|source|\.|ssh|sh|bash|zsh|dash|ksh|python[\d.]*|node|bun|deno|perl|ruby|php|osascript)$/;
 
 /** `text` with the source of these commands blanked out. */
 function without(text: string, commands: ShellCommand[]): string {
@@ -192,7 +191,7 @@ function without(text: string, commands: ShellCommand[]): string {
 }
 
 /** `text` with these parts replaced by spaces, so that every other position stays the same. */
-function blank(text: string, spans: Span[]): string {
+export function blank(text: string, spans: Span[]): string {
   return spans.reduce((t, { start, end }) => t.slice(0, start) + " ".repeat(end - start) + t.slice(end), text);
 }
 
@@ -210,7 +209,7 @@ function onlyStoresText({ words }: ShellCommand): boolean {
  * `text` without its quoted heredocs, such as a note or a commit message. It applies only when every
  * command in the line is in onlyStoresText(), because any other command could run the text.
  */
-function withoutStoredText(text: string): string {
+export function withoutStoredText(text: string): string {
   const { commands, complete } = parse(text);
   if (!complete || !commands.every(onlyStoresText)) return text;
   // `$(cat <<'EOF' ...)` turns its text into an argument. That is a message only after one of these
@@ -222,7 +221,7 @@ function withoutStoredText(text: string): string {
   return blank(text, commands.filter((c) => !c.nested || onlyMessages).flatMap((c) => c.heredocs.filter((h) => h.quoted)));
 }
 
-const MESSAGE_OPTION = /^(?:-[a-z]*m|--message|--body|-b|--title|--notes)$/;
+export const MESSAGE_OPTION = /^(?:-[a-z]*m|--message|--body|-b|--title|--notes)$/;
 
 const JQ_FLAG = /^(?:-[rcnsSjaeCMR]+|--(?:raw-output|compact-output|null-input|slurp|sort-keys|join-output|exit-status|raw-input|tab))$/;
 
@@ -246,7 +245,7 @@ function jqFilterIndex(words: string[]): number {
  * `text` with the code of each jq filter blanked out. There, `.key` and `.env` are fields, not files.
  * The strings in a filter stay, because jq can print them into another command.
  */
-function withoutJqFilters(text: string): string {
+export function withoutJqFilters(text: string): string {
   return parse(text).commands.reduce((t, { words, spans }) => {
     const at = jqFilterIndex(words);
     const span = spans[at];
@@ -277,7 +276,7 @@ function setsSecret({ words }: ShellCommand): boolean {
  * A command stays in when it holds a substitution or reads a file, or when a variable that it
  * exports is used later: `export F=.env; base64 $F`.
  */
-function withoutSetters(probe: string): string {
+export function withoutSetters(probe: string): string {
   const { commands, complete } = parse(probe);
   if (!complete || /^\s*[(#]/.test(probe)) return probe;
   const used = new Set(shellCommands(probe).flatMap((c) => c.expansions));
@@ -348,11 +347,11 @@ function withoutKeyProperties(text: string, cwd: string): string {
 
 /** A variable name whose last part names a secret. `MAX_TOKENS`, `SECRET_NAME` and a test
  * script's `PASS` hold no secret. */
-const SECRET_NAME =
+export const SECRET_NAME =
   /^(?!PASS$)(?:[A-Z0-9_]*_)?(?:TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIALS?|API_?KEY|KEY)(?:\d*$|_(?!(?:FILE|PATH|DIR|NAME|ID|URL|TYPE|COUNT|LENGTH)\b))/;
 
 /** Why a command line prints secret variables, or undefined. */
-function printsSecret(probe: string): string | undefined {
+export function printsSecret(probe: string): string | undefined {
   for (const { words: [name, ...args], expansions } of shellCommands(probe)) {
     const secret = expansions.find((v) => SECRET_NAME.test(v));
     if (secret && /^(?:echo|printf|print)$/.test(name)) return `prints $${secret}`;

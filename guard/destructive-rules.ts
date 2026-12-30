@@ -43,13 +43,13 @@ function riskyFind(words: string[]): boolean {
   return !!found && !disposable(found.paths) && !(found.name && (JUNK.test(found.name) || disposable([found.name])));
 }
 
-const SEPARATORS = /;|&&|\|\||\||\n/;
+export const SEPARATORS = /;|&&|\|\||\||\n/;
 /** Commands that run text on this machine. */
-const RUNS_TEXT = /^(?:sh|bash|zsh|dash|ksh|watch|tmux|screen|osascript|script|expect)$/;
+export const RUNS_TEXT = /^(?:sh|bash|zsh|dash|ksh|watch|tmux|screen|osascript|script|expect)$/;
 const SSH_VALUES = /^-[bcDEeFIiJLlmOopQRSWw]$/;
 
 /** The text that these commands run on another host, through `ssh`, a wrapper such as `node ssh HOST -- ...`, or `rex -S`. */
-function remoteText(line: string, commands: string[][]): string[] {
+export function remoteText(line: string, commands: string[][]): string[] {
   const input = parse(line).commands.filter((c) => c.words.includes("ssh")).flatMap((c) => c.heredocs);
   return [...input.map(({ start, end }) => line.slice(start, end)), ...commands.flatMap((words) => {
     if (words[0] === "rex" && words.includes("-S")) return rexText(words);
@@ -94,6 +94,43 @@ function mktempFolders(line: string): Set<string> {
 /** Pipe a download into a shell: runs code nobody reviewed. */
 const CURL_TO_SHELL = /\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b/;
 
+const REMOVES = "deletes files that are not build output or temporary files";
+
+/** Why an `rm -r` or a deleting `find` needs care, or undefined when it hits only disposable paths. */
+function removal(words: string[], temporary: Set<string>): string | undefined {
+  const targets = recursiveRm(words);
+  const kept = targets?.filter((path) => !temporary.has(path));
+  // Without a visible target, as in `xargs rm -r`, nobody can tell what goes.
+  if (kept && (kept.length || !targets?.length) && !disposable(kept)) return `rm -r ${REMOVES}`;
+  if (riskyFind(words)) return `find ${REMOVES}`;
+}
+
+/**
+ * The same rules for an agent in the `light` list of guard.json. `refuse` sends the agent to `trash` for a
+ * deletion on this machine, so nobody has to answer. Text that is only stored, such as a script in a heredoc,
+ * does not count unless a shell on the same line can run it.
+ */
+export function lightRisk(line: string): { refuse?: string; ask?: string } {
+  if (CURL_TO_SHELL.test(line)) return { ask: "pipes a download into a shell" };
+  const real = shellCommands(line).map((c) => c.words);
+  const temporary = mktempFolders(line);
+  const runsText = !parse(line).complete || real.some(([name]) => RUNS_TEXT.test(name));
+  const typed = real.filter((words) => words[0] === "rex" && !words.includes("-S") && !words.includes("ssh")).flatMap(rexText);
+  const local = [
+    ...(runsText ? commandsAndText(line, SEPARATORS) : real),
+    ...typed.flatMap((text) => commandsAndText(text, SEPARATORS)),
+  ];
+  const removed = local.map((words) => removal(words, temporary)).find(Boolean);
+  if (removed) return { refuse: `${removed}. Use \`trash PATH\` instead. It needs no question, and the files can come back` };
+  if (localSudo(line, real)) return { ask: "runs as root" };
+  const remote = remoteText(line, real).flatMap((text) => commandsAndText(text, SEPARATORS));
+  for (const words of [...local, ...remote]) {
+    const reason = removal(words, temporary) ?? DESTRUCTIVE_RULES.find((r) => r.pattern.test(words.join(" ")))?.reason;
+    if (reason) return { ask: reason };
+  }
+  return {};
+}
+
 /** The reason to ask before this command line runs, or undefined when it is not destructive. */
 export function destructiveReason(line: string): string | undefined {
   if (CURL_TO_SHELL.test(line)) return "pipes a download into a shell";
@@ -103,13 +140,8 @@ export function destructiveReason(line: string): string | undefined {
   const texts = [line, ...remoteText(line, real)];
   const temporary = mktempFolders(line);
   for (const words of texts.flatMap((text) => commandsAndText(text, SEPARATORS))) {
-    const targets = recursiveRm(words);
-    const kept = targets?.filter((path) => !temporary.has(path));
-    // Without a visible target, as in `xargs rm -r`, nobody can tell what goes.
-    if (kept && (kept.length || !targets?.length) && !disposable(kept)) {
-      return "rm -r deletes files that are not build output or temporary files; use `trash`";
-    }
-    if (riskyFind(words)) return "find deletes files that are not build output or temporary files";
+    const removed = removal(words, temporary);
+    if (removed) return removed.startsWith("rm") ? `${removed}; use \`trash\`` : removed;
     const rule = DESTRUCTIVE_RULES.find((r) => r.pattern.test(words.join(" ")));
     if (rule) return rule.reason;
   }

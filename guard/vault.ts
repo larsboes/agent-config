@@ -20,7 +20,11 @@ export interface Vault {
 const normal = (text: string) => text.normalize("NFC").toLowerCase();
 const expand = (path: string) => path.replace(/^~(?=\/|$)/, homedir());
 
-export function loadVault(): Vault | undefined {
+/** The agents that guard.json can put on the lighter rules (./light-rules.ts). */
+export type Agent = "claude" | "pi" | "agy" | "codex";
+const AGENTS: unknown[] = ["claude", "pi", "agy", "codex"] satisfies Agent[];
+
+function readGuard(): Record<string, unknown> | undefined {
   const overlay = expand(process.env.AGENT_CONFIG_PRIVATE || "~/.config/agent-config");
   let text: string;
   try {
@@ -29,7 +33,21 @@ export function loadVault(): Vault | undefined {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
-  const config = JSON.parse(text) as { vault?: unknown; protected?: unknown; addresses?: unknown };
+  return JSON.parse(text) as Record<string, unknown>;
+}
+
+/** Whether `light` in guard.json names this agent. Without the list, every agent keeps the strict rules. */
+export function isLight(agent: Agent): boolean {
+  const light = readGuard()?.light ?? [];
+  if (!Array.isArray(light) || !light.every((name) => AGENTS.includes(name))) {
+    throw new Error(`\`light\` in guard.json needs a list of agents: ${AGENTS.join(", ")}`);
+  }
+  return light.includes(agent);
+}
+
+export function loadVault(): Vault | undefined {
+  const config = readGuard();
+  if (!config || (config.light && !("vault" in config || "protected" in config || "addresses" in config))) return;
   const paths = config.protected ?? [];
   const addresses = config.addresses ?? [];
   if (typeof config.vault !== "string" || !config.vault || !Array.isArray(paths) ||

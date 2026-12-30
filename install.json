@@ -69,6 +69,14 @@
       }}
     },
     {
+      "name": "codex-guard",
+      "agent": "codex",
+      "file": "~/.codex/hooks.json",
+      "add": {"hooks": {
+        "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "{bun} {repo}/guard/codex-hook.ts", "timeout": 10}]}]
+      }}
+    },
+    {
       "name": "agy-permissions",
       "agent": "agy",
       "file": "~/.gemini/antigravity-cli/settings.json",

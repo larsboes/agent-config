@@ -56,9 +56,11 @@ Own agent pieces (skills, extensions) live in `{{repo}}` or in my private overla
 `{{repo}}/install` to deploy copies. Do not link agent files to the checkout. Forked or vendored pieces keep their attribution and licence. Review a piece
 again when its permissions, execution, network access or licence change.
 
-When I ask you to hand off to another Pi, use the `pi-handoff` skill: a visible, interactive Rex
-pane I can watch and type into. No headless or background substitute. Keep the pane open while I
-follow or steer it.
+Use your own native subagents, sessions and review when they help: independent pieces, a wide search, or a fresh look at a risky change.
+Do small or sequential work yourself. Check what a subagent reports.
+
+Use the `pi-handoff` skill only inside Rex (`REX_BLOCK` is set) or when I name it. It opens a visible, interactive pane
+that I can watch and type into. Keep the pane open while I follow or steer it.
 
 ## Shell tools
 
