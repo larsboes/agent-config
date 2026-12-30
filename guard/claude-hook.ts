@@ -10,20 +10,15 @@
  * closed. `permissions.deny` in ~/.claude/settings.json still covers the Read and Edit tools.
  * A command that is hard to undo (./destructive-rules.ts) gets permissionDecision "ask".
  */
-import { vaultDenial } from "./vault.ts";
-import { destructiveReason } from "./destructive-rules.ts";
-import { isSecretReadCommand } from "./secret-rules.ts";
+import { checkCommand } from "./policy.ts";
 
 export function decide(event: { cwd?: string; tool_name?: string; tool_input?: { command?: unknown } }) {
   if (event.tool_name !== "Bash") return {};
   const command = event.tool_input?.command;
   if (typeof command !== "string") return deny("command-guard: the Bash command is missing.");
-  const denial = vaultDenial(command, event.cwd ?? process.cwd());
-  if (denial) return deny(denial);
-  const check = isSecretReadCommand(command, event.cwd ?? process.cwd());
-  if (check.blocked) return deny(`command-guard: ${check.reason}`);
-  const risk = destructiveReason(command);
-  return risk ? decision("ask", `damage-control: ${risk}.`) : {};
+  const check = checkCommand(command, event.cwd ?? process.cwd(), "claude");
+  if (check.deny) return deny(check.deny);
+  return check.ask ? decision("ask", check.ask) : {};
 }
 
 function deny(reason: string) {

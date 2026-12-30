@@ -55,12 +55,10 @@ import { resolve } from "node:path";
 import {
   SECRET_FILE_PATTERNS,
   SECRET_VAR_PATTERNS,
-  isSecretReadCommand,
-  isSecretToolPath,
   matchReason,
 } from "../guard/secret-rules.ts";
-import { destructiveReason } from "../guard/destructive-rules.ts";
-import { gatedPath, vaultDenial } from "../guard/vault.ts";
+import { checkCommand, isGuardedPath } from "../guard/policy.ts";
+import { gatedPath, isLight } from "../guard/vault.ts";
 
 /** Strip known secret values from a string (for tool-result sanitization). */
 function sanitizeOutput(text: string): string {
@@ -161,7 +159,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
     }
     if (event.toolName === "read") {
       const path = event.input.path as string;
-      if (isSecretToolPath(path, ctx.cwd)) {
+      if (isGuardedPath(path, ctx.cwd, "pi")) {
         ctx.ui?.notify?.(
           `[command-guard] blocked read of ${path} — use env_exec for commands needing credentials`,
           "warning",
@@ -175,7 +173,7 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
 
     if (event.toolName === "edit" || event.toolName === "write") {
       const path = event.input.path as string;
-      if (isSecretToolPath(path, ctx.cwd)) {
+      if (isGuardedPath(path, ctx.cwd, "pi")) {
         return {
           block: true,
           reason: `command-guard: ${event.toolName} on ${path} is blocked — secret files cannot be mutated through model tools.`,
@@ -186,14 +184,15 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
     if (event.toolName === "ls" || event.toolName === "grep" || event.toolName === "find") {
       const input = event.input as { path?: string; pattern?: string; glob?: string };
       const p = input.path ?? "";
-      if (p && isSecretToolPath(p, ctx.cwd)) {
+      if (p && isGuardedPath(p, ctx.cwd, "pi")) {
         return {
           block: true,
           reason: `command-guard: ${event.toolName} on ${p} could expose secrets ${matchReason(p)}. Use env_keys to list env-file variable names without values.`,
         };
       }
       // A pattern/glob that targets secret files (e.g. find -name '*.env')
-      const needle = `${input.pattern ?? ""} ${input.glob ?? ""}`;
+      // The lighter rules let a search for text through. Its glob still selects files to read.
+      const needle = isLight("pi") ? (event.toolName === "grep" ? input.glob ?? "" : "") : `${input.pattern ?? ""} ${input.glob ?? ""}`;
       if (needle.trim() && SECRET_FILE_PATTERNS.some((rx) => rx.test(needle))) {
         return {
           block: true,
@@ -205,26 +204,21 @@ export function registerGuard(pi: ExtensionAPI, { project }: { project: boolean 
     if (event.toolName === "bash" || event.toolName === "env_exec") {
       const command = event.toolName === "bash" ? input.command : input.cmd;
       if (typeof command !== "string") return { block: true, reason: "Missing shell command." };
-      const denial = vaultDenial(command, ctx.cwd);
-      if (denial) return { block: true, reason: denial };
-      const check = isSecretReadCommand(command, ctx.cwd);
-      if (check.blocked) {
+      const check = checkCommand(command, ctx.cwd, "pi");
+      if (check.deny?.startsWith("command-guard")) {
         ctx.ui?.notify?.(
           `[command-guard] blocked ${event.toolName} command that would read secrets`,
           "warning",
         );
-        return {
-          block: true,
-          reason: `command-guard: blocked — ${check.reason}. Use a scoped environment, not a command that reads secrets.`,
-        };
+        return { block: true, reason: `${check.deny}. Use a scoped environment, not a command that reads secrets.` };
       }
-      const risk = destructiveReason(command);
-      if (risk) {
-        const ok = ctx.hasUI && (await ctx.ui.confirm("damage-control", `${risk}.\n\n${command}\n\nRun it?`));
+      if (check.deny) return { block: true, reason: check.deny };
+      if (check.ask) {
+        const ok = ctx.hasUI && (await ctx.ui.confirm("damage-control", `${check.ask}\n\n${command}\n\nRun it?`));
         if (!ok) {
           return {
             block: true,
-            reason: `damage-control: ${risk}. ${ctx.hasUI ? "The owner declined." : "No UI to ask the owner; ask in chat instead."}`,
+            reason: `${check.ask} ${ctx.hasUI ? "The owner declined." : "No UI to ask the owner; ask in chat instead."}`,
           };
         }
       }

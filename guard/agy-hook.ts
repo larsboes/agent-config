@@ -9,9 +9,8 @@
  * A command that is hard to undo (./destructive-rules.ts) gets "force_ask", which ignores the
  * "Always Allow" cache.
  */
-import { gatedPath, vaultDenial } from "./vault.ts";
-import { destructiveReason } from "./destructive-rules.ts";
-import { isSecretReadCommand, isSecretToolPath } from "./secret-rules.ts";
+import { checkCommand, isGuardedPath } from "./policy.ts";
+import { gatedPath, type Agent } from "./vault.ts";
 
 /** Argument keys that hold a shell command. */
 const COMMAND_KEY = /^command(line)?$/i;
@@ -29,24 +28,18 @@ function strings(value: unknown, match: RegExp, key = ""): string[] {
   return [];
 }
 
-export function decide(event: { toolCall?: { name?: string; args?: unknown }; cwd?: string }) {
+export function decide(event: { toolCall?: { name?: string; args?: unknown }; cwd?: string }, agent: Agent = "agy") {
   const tool = event.toolCall?.name ?? "";
   const args = event.toolCall?.args;
   const cwd = event.cwd ?? process.cwd();
 
-  for (const command of strings(args, COMMAND_KEY)) {
-    const denial = vaultDenial(command, cwd);
-    if (denial) return deny(denial);
-    const check = isSecretReadCommand(command, cwd);
-    if (check.blocked) return deny(`command-guard: ${check.reason}`);
-  }
-  const hit = strings(args, PATH_KEY).find((s) => gatedPath(s, cwd) || isSecretToolPath(s, cwd));
+  const checks = strings(args, COMMAND_KEY).map((command) => checkCommand(command, cwd, agent));
+  const denied = checks.find((c) => c.deny)?.deny;
+  if (denied) return deny(denied);
+  const hit = strings(args, PATH_KEY).find((s) => gatedPath(s, cwd) || isGuardedPath(s, cwd, agent));
   if (hit) return deny(`command-guard: ${tool} on ${hit} could expose a secret file.`);
-  for (const command of strings(args, COMMAND_KEY)) {
-    const risk = destructiveReason(command);
-    if (risk) return { decision: "force_ask", reason: `damage-control: ${risk}.` };
-  }
-  return {};
+  const ask = checks.find((c) => c.ask)?.ask;
+  return ask ? { decision: "force_ask", reason: ask } : {};
 }
 
 function deny(reason: string) {

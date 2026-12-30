@@ -1,4 +1,5 @@
 {
   "vault": "~/Notes",
-  "protected": ["Private", "Inbox/Statements"]
+  "protected": ["Private", "Inbox/Statements"],
+  "light": ["codex"]
 }
