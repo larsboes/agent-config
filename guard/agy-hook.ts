@@ -28,12 +28,12 @@ function strings(value: unknown, match: RegExp, key = ""): string[] {
   return [];
 }
 
-export function decide(event: { toolCall?: { name?: string; args?: unknown }; cwd?: string }, agent: Agent = "agy") {
+export function decide(event: { toolCall?: { name?: string; args?: unknown }; cwd?: string }, agent: Agent = "agy", mode?: string) {
   const tool = event.toolCall?.name ?? "";
   const args = event.toolCall?.args;
   const cwd = event.cwd ?? process.cwd();
 
-  const checks = strings(args, COMMAND_KEY).map((command) => checkCommand(command, cwd, agent));
+  const checks = strings(args, COMMAND_KEY).map((command) => checkCommand(command, cwd, agent, mode));
   const denied = checks.find((c) => c.deny)?.deny;
   if (denied) return deny(denied);
   const hit = strings(args, PATH_KEY).find((s) => gatedPath(s, cwd) || isGuardedPath(s, cwd, agent));

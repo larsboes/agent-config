@@ -14,7 +14,7 @@ import { decide as decideCall } from "./agy-hook.ts";
 
 const PATCH_PATH = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm;
 
-export function decide(event: { cwd?: string; tool_name?: string; tool_input?: unknown }) {
+export function decide(event: { cwd?: string; permission_mode?: string; tool_name?: string; tool_input?: unknown }) {
   const name = event.tool_name ?? "";
   let args = event.tool_input;
   if (name === "Bash" || name === "apply_patch") {
@@ -22,7 +22,7 @@ export function decide(event: { cwd?: string; tool_name?: string; tool_input?: u
     if (typeof command !== "string") return deny(`command-guard: the ${name} command is missing.`);
     args = name === "Bash" ? { command } : { paths: [...command.matchAll(PATCH_PATH)].map((m) => m[1].trim()) };
   }
-  const result = decideCall({ toolCall: { name, args }, cwd: event.cwd }, "codex") as { decision?: string; reason?: string };
+  const result = decideCall({ toolCall: { name, args }, cwd: event.cwd }, "codex", event.permission_mode) as { decision?: string; reason?: string };
   if (!result.decision) return {};
   if (result.decision === "deny") return deny(result.reason ?? "command-guard: denied.");
   return deny(`${result.reason} Do not work around this. Show the user the exact command, so that they can run it.`);

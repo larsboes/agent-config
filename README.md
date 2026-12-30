@@ -65,16 +65,20 @@ hook entries, the `agy-permissions` rules, generated prompts and that record. Re
 ### Guards
 
 [`guard/`](guard) holds the rules for Pi, Claude Code, Antigravity and Codex. Claude Code, Antigravity and Codex call them
-as `PreToolUse` hooks. Pi uses them through [`command-guard.ts`](pi/README.md). There are two sets. `light` in
-[`guard.json`](#private-overlay) names the agents that get the lighter one:
+as `PreToolUse` hooks. Pi uses them through [`command-guard.ts`](pi/README.md). There are three levels.
+[`guard.json`](#private-overlay) names the agents for `light` and `auto`:
 
-| | Strict (default) | Lighter |
-|---|---|---|
-| Secret files | Blocks a command that names one, also in a note or a search pattern | Blocks a command that reads one that exists. On another host, each name counts. |
-| Templates and code, such as `.env.example` and `token.ts` | Blocked | Allowed |
-| Secret variables and the password store | Blocked | Blocked |
-| `rm -r` and `find -delete` outside build output | Asks you | Refuses and names `trash`, so the agent goes on by itself. On another host it asks you. |
-| `git reset --hard`, `git clean`, force push, history rewrite, disk erase, `sudo` | Asks you | Asks you |
+| | Strict (default) | `light` | `auto` |
+|---|---|---|---|
+| Secret files | Blocks a command that names one, also in a note or a search pattern | Blocks a command that reads one that exists. On another host, each name counts. | As `light` |
+| Templates and code, such as `.env.example` and `token.ts` | Blocked | Allowed | Allowed |
+| Secret variables and the password store | Blocked | Blocked | Blocked |
+| `rm -r` and `find -delete` outside build output | Asks you | Refuses and names `trash`, so the agent goes on by itself. On another host it asks you. | The agent decides |
+| `git reset --hard`, `git clean`, force push, history rewrite, disk erase, `sudo` | Asks you | Asks you | The agent decides |
+
+`auto` is for an agent whose Auto mode reviews risky commands: `claude`, `agy` and `codex`. Auto judges whether a command fits your request.
+It does not check whether a deleted file can come back. When Claude Code or Codex runs without permission checks, the `light` rules apply.
+Antigravity does not report its mode, so never use `auto` for it together with `--dangerously-skip-permissions`.
 
 They catch accidents. They are not a sandbox. In Claude Code the hook covers only the Bash tool, so
 also add `permissions.deny` rules for the Read and Edit tools.
@@ -173,7 +177,7 @@ Every file is optional:
 | `prompt/project.md`, `prompt/profile.md`, `prompt/preferences.md` | Added to every agent's prompt |
 | `prompt/core.md`, `prompt/<agent>.part.md` | Replaces the shared file of the same name |
 | `install.json` | Adds `commands`, `extensions` and `skills`, with paths relative to the overlay. `skip` names entries to leave out: a file or folder name, a hook name, or `claude-prompt`, `pi-prompt`, `agy-prompt`. |
-| `guard.json` | `vault` names a folder of private notes. `protected` lists paths inside it that no agent may touch. `addresses` lists web addresses that no agent may open with a shell command. It stops a careless read, not a program that builds the address itself. `light` lists the agents with the [lighter rules](#guards): `claude`, `pi`, `agy`, `codex`. Inside the vault, recursive deletion is blocked. If the file is invalid, the guards block every call that they check. |
+| `guard.json` | `vault` names a folder of private notes. `protected` lists paths inside it that no agent may touch. `addresses` lists web addresses that no agent may open with a shell command. It stops a careless read, not a program that builds the address itself. `light` and `auto` list the agents with [fewer rules](#guards). Inside the vault, recursive deletion is blocked. If the file is invalid, the guards block every call that they check. |
 | `folder-gate.json`, `folder-models.json` | [Pi folder rules](pi/README.md) |
 | `watch-video.json` | Names another downloader for a host. `watch-video --help` shows the format. |
 | `night-queue/allowlists/<repo>.txt`, `night-queue/config.json` | The commands that the night queue may run, and its schedule |

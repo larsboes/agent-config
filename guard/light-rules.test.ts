@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decide as agy } from "./agy-hook.ts";
 import { decide as claude } from "./claude-hook.ts";
 import { decide as codex } from "./codex-hook.ts";
 import { lightRisk } from "./destructive-rules.ts";
@@ -194,6 +195,20 @@ test("only the agents in guard.json get the lighter rules", () => {
     expect(checkCommand(mention, empty, "pi").deny).toBeString();
     expect(codex(call)).toEqual({});
     expect(claude(call)).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    const run = (command: string, permission_mode?: string) =>
+      ({ tool_name: "Bash", tool_input: { command }, cwd: empty, permission_mode });
+    guard({ auto: ["claude", "codex", "agy"], light: ["pi"] });
+    for (const command of ["rm -rf notes", "git reset --hard", "sudo reboot"]) { // The agent's Auto mode judges these.
+      expect(claude(run(command, "auto")), command).toEqual({});
+      expect(codex(run(command, "default")), command).toEqual({});
+      expect(agy({ toolCall: { name: "run_command", args: { CommandLine: command } }, cwd: empty }), command).toEqual({});
+      expect(checkCommand(command, empty, "pi"), command).not.toEqual({});
+      for (const hook of [claude, codex]) expect(hook(run(command, "bypassPermissions")), command).not.toEqual({});
+    }
+    for (const hook of [claude, codex]) expect(hook(run("printenv", "auto"))).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    expect(claude(run(mention, "auto"))).toEqual({});
+    guard({ auto: ["pi"] });
+    expect(() => isLight("pi")).toThrow("auto");
     for (const light of ["codex", ["codexx"]]) {
       guard({ light });
       expect(() => isLight("codex")).toThrow("light");

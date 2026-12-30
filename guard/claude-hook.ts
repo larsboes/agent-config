@@ -12,11 +12,11 @@
  */
 import { checkCommand } from "./policy.ts";
 
-export function decide(event: { cwd?: string; tool_name?: string; tool_input?: { command?: unknown } }) {
+export function decide(event: { cwd?: string; permission_mode?: string; tool_name?: string; tool_input?: { command?: unknown } }) {
   if (event.tool_name !== "Bash") return {};
   const command = event.tool_input?.command;
   if (typeof command !== "string") return deny("command-guard: the Bash command is missing.");
-  const check = checkCommand(command, event.cwd ?? process.cwd(), "claude");
+  const check = checkCommand(command, event.cwd ?? process.cwd(), "claude", event.permission_mode);
   if (check.deny) return deny(check.deny);
   return check.ask ? decision("ask", check.ask) : {};
 }
