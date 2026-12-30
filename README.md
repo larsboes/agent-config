@@ -1,7 +1,7 @@
 # agent-config
 
-A user-level setup for three coding agents: [Pi](https://pi.dev) first, then Claude Code and
-Antigravity (`agy`). It holds Pi extensions, command guards, session tools, skills and a generator
+A user-level setup for four coding agents: [Pi](https://pi.dev) first, then Claude Code,
+Antigravity (`agy`) and [Codex](https://developers.openai.com/codex). It holds Pi extensions, command guards, session tools, skills and a generator
 for one shared prompt. An installer deploys them as real files into your home folder.
 
 It is written for macOS. `contain` and `night-queue` run only there. The rest is untested on Linux.
@@ -36,10 +36,10 @@ You need Git, Python 3, [Bun](https://bun.sh) and Node with npm.
 | Deployed repo | Tracked files and Pi Web Access production packages in `~/.local/lib/agent-config/repo`. Private commands and extensions go in the adjacent `overlay/` folder. |
 | Commands | Executable shims in `~/.local/bin` pointing into `~/.local/lib/agent-config` |
 | Pi extensions | Extension paths in `~/.pi/agent/settings.json` (`extensions`) pointing into `~/.local/lib/agent-config` |
-| Skills | Real copied folders in `~/.claude/skills` for Claude Code, and in `~/.agents/skills` for Pi and Antigravity |
+| Skills | Real copied folders in `~/.claude/skills` for Claude Code, and in `~/.agents/skills` for Pi, Antigravity and Codex |
 | Hooks | Entries in `~/.claude/settings.json` and `~/.gemini/config/hooks.json` |
 | Permissions | `permissions.allow` rules in `~/.gemini/antigravity-cli/settings.json`. Your own rules stay. |
-| Prompts | `~/.claude/CLAUDE.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md` |
+| Prompts | `~/.claude/CLAUDE.md`, `~/.pi/agent/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.codex/AGENTS.md` |
 
 The first install replaces legacy links to the listed sources with copies. It leaves unrelated links alone.
 The installer checks for conflicting files and edits to managed copies before changing anything.
@@ -64,7 +64,7 @@ hook entries, the `agy-permissions` rules, generated prompts and that record. Re
 
 ### Guards
 
-[`guard/`](guard) holds one set of rules for all three agents. They block a command that reads a
+[`guard/`](guard) holds one set of rules for Pi, Claude Code and Antigravity. They block a command that reads a
 secret file or prints secret variables. They ask you first about a command that is hard to undo,
 such as `git reset --hard`, or `rm -r` or `find -delete` outside build output. Claude Code and Antigravity call them as
 `PreToolUse` hooks. Pi uses them through [`command-guard.ts`](pi/README.md).
@@ -77,6 +77,17 @@ ask before each command without an allow rule. The `agy-permissions` entry in [`
 allows commands that read, and common tests and linters. Test and build commands run the project's own code.
 If you skip `agy-guard`, also skip `agy-permissions`. The guard runs first, so its denials and questions apply to allowed commands too.
 Restart open Antigravity sessions after a change.
+
+### Codex
+
+Codex gets the shared prompt and the skills. No guard is installed for it, and its sandbox and approval settings are your own.
+
+The prompt and a long project `AGENTS.md` together can exceed the 32 KiB that Codex reads by default. It drops the rest.
+The installer does not manage `~/.codex/config.toml`, because Codex writes to it. Add this line above the first table:
+
+```toml
+project_doc_max_bytes = 131072
+```
 
 ### Pi extensions
 

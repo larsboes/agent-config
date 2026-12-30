@@ -39,6 +39,7 @@ TARGETS = {
     "claude": HOME / ".claude/CLAUDE.md",
     "pi": HOME / ".pi/agent/AGENTS.md",
     "agy": HOME / ".gemini/GEMINI.md",
+    "codex": HOME / ".codex/AGENTS.md",
 }
 PROFILE_REVIEW_DAYS = 90
 WEB = re.compile(r"<!-- web: (.+?) -->\n?")
