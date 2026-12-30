@@ -18,8 +18,8 @@ wrote something after it.
 
 Sources: Pi logs in ~/.pi/agent/sessions, Claude Code logs in ~/.claude/projects (edit,
 write and shell tool calls), Claude Code's record of each running session in ~/.claude/sessions,
-running `pi`, `claude` and `agy` processes, and `git status`. Antigravity logs are not read. Its title
-and turn come from what it reports to Rex, when it runs there.
+running `pi`, `claude`, `agy` and `codex` processes, and `git status`. Antigravity and Codex logs are not
+read. Their title and turn come from what they report to Rex, when they run there.
 """
 
 import argparse
@@ -38,7 +38,7 @@ LOGS = {"pi": HOME / ".pi/agent/sessions", "claude": HOME / ".claude/projects"}
 # One file for each running Claude Code process, with its session and state. Not documented by
 # Anthropic. Without it, the log decides.
 CLAUDE_RUNS = HOME / ".claude/sessions"
-PROCESSES = ("pi", "claude", "agy")
+PROCESSES = ("pi", "claude", "agy", "codex")
 # https://www.superlogical.com/rex/docs/build/program-status.md
 REX_TURNS = {"working": "agent", "done": "yours", "blocked": "yours", "error": "yours"}
 # The calling agent's own session, so it can tell its files from other sessions' files.

@@ -21,6 +21,7 @@ part becomes the path of this checkout.
 | Claude Code | `~/.claude/CLAUDE.md` |
 | Pi | `~/.pi/agent/AGENTS.md` |
 | Antigravity | `~/.gemini/GEMINI.md` |
+| Codex | `~/.codex/AGENTS.md` |
 
 ```sh
 prompt/prompt status [--json]   # ok, drift, hand-written or missing; exit 1 unless all ok

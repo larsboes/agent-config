@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Copy this repository's tools, extensions, skills, hooks and prompts into your home folder.
 
-  ./install [--dry-run] [claude] [pi] [agy]    default: all three agents
+  ./install [--dry-run] [claude] [pi] [agy] [codex]    default: all agents
   ./install --private DIR                      use DIR as the private overlay, then install
-  ./check [--json] [claude] [pi] [agy]         report what is missing or different
+  ./check [--json] [claude] [pi] [agy] [codex] report what is missing or different
 
 Everything is deployed as real files (no symlinks for installed commands, extensions or skills).
 The installer deploys tracked files and runtime dependencies to ~/.local/lib/agent-config/repo and points every hook,
@@ -45,14 +45,15 @@ DEFAULT_OVERLAY = HOME / ".config/agent-config"
 DEPLOY = HOME / ".local/lib/agent-config"
 DEPLOY_REPO = DEPLOY / "repo"
 DEPLOY_OVERLAY = DEPLOY / "overlay"
-AGENTS = ("claude", "pi", "agy")
+AGENTS = ("claude", "pi", "agy", "codex")
 COMMANDS = HOME / ".local/bin"
 EXTENSIONS = HOME / ".pi/agent/extensions"
-# Pi and Antigravity both read ~/.agents/skills.
+# Pi, Antigravity and Codex all read ~/.agents/skills.
 SKILLS = {
     "claude": HOME / ".claude/skills",
     "pi": HOME / ".agents/skills",
     "agy": HOME / ".agents/skills",
+    "codex": HOME / ".agents/skills",
 }
 PI_SETTINGS = "~/.pi/agent/settings.json"
 BACKUP_SUFFIX = ".before-agent-config"
