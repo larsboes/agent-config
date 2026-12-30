@@ -20,9 +20,12 @@ export interface Vault {
 const normal = (text: string) => text.normalize("NFC").toLowerCase();
 const expand = (path: string) => path.replace(/^~(?=\/|$)/, homedir());
 
-/** The agents that guard.json can put on the lighter rules (./light-rules.ts). */
 export type Agent = "claude" | "pi" | "agy" | "codex";
-const AGENTS: unknown[] = ["claude", "pi", "agy", "codex"] satisfies Agent[];
+/** The lists in guard.json, and the agents that each may name. Pi has no Auto mode that reviews commands. */
+const LISTS = {
+  light: ["claude", "pi", "agy", "codex"],
+  auto: ["claude", "agy", "codex"],
+} satisfies Record<string, Agent[]>;
 
 function readGuard(): Record<string, unknown> | undefined {
   const overlay = expand(process.env.AGENT_CONFIG_PRIVATE || "~/.config/agent-config");
@@ -36,18 +39,31 @@ function readGuard(): Record<string, unknown> | undefined {
   return JSON.parse(text) as Record<string, unknown>;
 }
 
-/** Whether `light` in guard.json names this agent. Without the list, every agent keeps the strict rules. */
-export function isLight(agent: Agent): boolean {
-  const light = readGuard()?.light ?? [];
-  if (!Array.isArray(light) || !light.every((name) => AGENTS.includes(name))) {
-    throw new Error(`\`light\` in guard.json needs a list of agents: ${AGENTS.join(", ")}`);
+function listed(list: keyof typeof LISTS, agent: Agent): boolean {
+  const names = readGuard()?.[list] ?? [];
+  if (!Array.isArray(names) || !names.every((name) => (LISTS[list] as unknown[]).includes(name))) {
+    throw new Error(`\`${list}\` in guard.json needs a list of agents: ${LISTS[list].join(", ")}`);
   }
-  return light.includes(agent);
+  return names.includes(agent);
+}
+
+/** Whether the agent gets the lighter rules (./light-rules.ts). Without a list, every agent keeps the strict rules. */
+export function isLight(agent: Agent): boolean {
+  return [listed("light", agent), listed("auto", agent)].includes(true);
+}
+
+/**
+ * Whether the agent's own Auto mode judges a risky command, so that the guard only protects secrets and the vault.
+ * `mode` is the permission mode that Claude Code and Codex report. Without permission checks nobody judges the
+ * command, so the lighter rules apply. Antigravity reports no mode.
+ */
+export function isReviewed(agent: Agent, mode?: string): boolean {
+  return listed("auto", agent) && mode !== "bypassPermissions";
 }
 
 export function loadVault(): Vault | undefined {
   const config = readGuard();
-  if (!config || (config.light && !("vault" in config || "protected" in config || "addresses" in config))) return;
+  if (!config || ((config.light || config.auto) && !("vault" in config || "protected" in config || "addresses" in config))) return;
   const paths = config.protected ?? [];
   const addresses = config.addresses ?? [];
   if (typeof config.vault !== "string" || !config.vault || !Array.isArray(paths) ||
