@@ -30,7 +30,7 @@ The repository's `AGENTS.md` owns the commands. This skill only fixes the order.
    `AGENTS.md` install table and check that the running copy is the new one.
 6. **Update the docs.** In the note that owns the task (usually in `docs/`):
    - tick the items your change completes, with the commit once it exists;
-   - update the `next:` line;
+   - update the next step where the project keeps it: a `next:` line, or the record that its `AGENTS.md` names;
    - write what you checked, what you did not check and why, and each follow-up you flagged.
 7. **Commit.** Stage the files from step 1 by name (`git add <path>…`), never `git add -A` or
    `git add .`. Write the message by the global Writing rules: the first line says what changed;
